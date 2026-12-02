@@ -18,7 +18,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useLazyQuery } from '@apollo/client';
-import { ChevronDown, ChevronUp, Tag, X, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronUp, Tag, X, CheckCircle2 } from 'lucide-react';
 import { VALIDATE_COUPON } from '@/gql/queries';
 import { Button, Input } from '@/components/ui-atoms';
 
@@ -38,6 +38,8 @@ export interface CouponPreview {
   discountPaise: number;
   originalPaise: number;
   netPaise: number;
+  /** Server-written sentence stating exactly what the code gives (amount / session count). */
+  benefitSummary?: string;
 }
 
 interface CouponEntryProps {
@@ -58,10 +60,12 @@ interface CouponEntryProps {
    * token amount itself must never be discounted. Defaults to true.
    */
   discountAppliesNow?: boolean;
+  /** What is charged today when the discount does not apply now. */
+  chargedTodayNote?: string;
 }
 
 const MECHANISM_COPY: Record<BenefitMechanism, string> = {
-  ATTRIBUTION_ONLY: 'This code tracks your referral — no discount applies to this payment.',
+  ATTRIBUTION_ONLY: 'This code tracks where your booking came from. No discount applies to this payment.',
   FLAT_DISCOUNT: 'Discount applied to this payment.',
   PERCENTAGE_DISCOUNT: 'Discount applied to this payment.',
   FIXED_PROMOTIONAL_PRICE: 'Promotional price applied to this payment.',
@@ -86,6 +90,7 @@ export default function CouponEntry({
   onPreviewChange,
   disabled,
   discountAppliesNow = true,
+  chargedTodayNote = "Today you only pay the booking token, which isn't discounted.",
 }: CouponEntryProps) {
   const [expanded, setExpanded] = useState(!!initialCode);
   const [code, setCode] = useState((initialCode ?? '').toUpperCase());
@@ -125,6 +130,7 @@ export default function CouponEntry({
           discountPaise: result.quote.discountPaise ?? 0,
           originalPaise: result.quote.originalPaise ?? invoiceAmountPaise,
           netPaise: result.quote.netPaise ?? invoiceAmountPaise,
+          benefitSummary: result.quote.benefitSummary ?? undefined,
         };
         setStatus('valid');
         setPreview(nextPreview);
@@ -207,17 +213,20 @@ export default function CouponEntry({
       </button>
 
       {status === 'valid' && preview ? (
-        <div className="flex items-center justify-between rounded-xl bg-[#203A37]/5 border border-[#203A37]/20 px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-[#203A37] flex-shrink-0" />
-            <div>
-              <p className="text-sm font-semibold text-[#203A37]">{preview.code} applied</p>
-              <p className="text-xs text-gray-600">
+        <div
+          role="status"
+          className="flex items-start justify-between gap-3 rounded-xl bg-green-50 border border-green-200 px-3 py-3"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <CheckCircle2 className="w-5 h-5 text-green-600 flex-shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-green-900">{preview.code} applied</p>
+              <p className="text-xs text-green-800 mt-0.5">
                 {preview.discountPaise > 0
                   ? discountAppliesNow
                     ? `You save ₹${formatPaiseAsRupees(preview.discountPaise)} on this payment.`
-                    : `You'll save ₹${formatPaiseAsRupees(preview.discountPaise)} on your full invoice. This payment isn't affected.`
-                  : MECHANISM_COPY[preview.mechanism]}
+                    : `You'll save ₹${formatPaiseAsRupees(preview.discountPaise)} on your invoice after the visit (₹${formatPaiseAsRupees(preview.originalPaise)} → ₹${formatPaiseAsRupees(preview.netPaise)}). ${chargedTodayNote}`
+                  : preview.benefitSummary || MECHANISM_COPY[preview.mechanism]}
               </p>
             </div>
           </div>
@@ -226,10 +235,10 @@ export default function CouponEntry({
             onClick={handleRemove}
             disabled={disabled}
             aria-label="Remove coupon"
-            title="Remove coupon"
-            className="text-gray-400 hover:text-red-600 disabled:opacity-50 flex-shrink-0 ml-2"
+            className="flex items-center gap-1 text-xs font-medium text-gray-500 hover:text-red-600 disabled:opacity-50 flex-shrink-0"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
+            Remove
           </button>
         </div>
       ) : (
@@ -246,7 +255,8 @@ export default function CouponEntry({
               }}
               placeholder="Enter coupon code"
               disabled={disabled || status === 'checking'}
-              error={status === 'invalid' ? message || undefined : undefined}
+              aria-invalid={status === 'invalid'}
+              className={status === 'invalid' ? 'border-red-500' : undefined}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
@@ -263,8 +273,18 @@ export default function CouponEntry({
             isLoading={status === 'checking'}
             disabled={disabled || !code.trim() || status === 'checking'}
           >
-            Apply
+            {status === 'checking' ? 'Checking…' : 'Apply'}
           </Button>
+        </div>
+      )}
+
+      {status === 'invalid' && message && (
+        <div
+          role="alert"
+          className="mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5"
+        >
+          <AlertCircle className="w-4 h-4 text-red-600 flex-shrink-0 mt-0.5" />
+          <p className="text-xs text-red-800">{message}</p>
         </div>
       )}
     </div>
