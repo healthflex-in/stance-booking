@@ -2704,6 +2704,15 @@ export const VALIDATE_COUPON = gql`
         discountPaise
         originalPaise
         netPaise
+        benefitSummary
+      }
+      communication {
+        preApplicationMessage
+        postApplicationMessage
+        actualDiscount
+      }
+      campaign {
+        termsAndConditions
       }
     }
   }
@@ -2717,6 +2726,7 @@ export const APPLY_COUPON = gql`
       ok
       rejectReason
       message
+      benefitSummary
       usage {
         _id
         status
