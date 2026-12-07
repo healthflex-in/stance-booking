@@ -14,4 +14,5 @@ export { default as PrepaidPatientOnboarding } from './PrepaidPatientOnboarding'
 export { default as EmailCollectionModal } from './EmailCollectionModal';
 export { default as CrossOrgModal } from './CrossOrgModal';
 export { default as CouponEntry, formatPaiseAsRupees } from './CouponEntry';
+export { useReserveCoupon } from './useReserveCoupon';
 export type { CouponPreview, BenefitMechanism } from './CouponEntry';

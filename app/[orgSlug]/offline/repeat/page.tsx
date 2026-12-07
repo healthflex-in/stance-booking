@@ -17,6 +17,7 @@ import { parseBookingParams, storeBookingParamsInSession, captureUTMParams } fro
 import { resolveInitialStep } from '@/utils/booking-step-navigation';
 import { bookingStorage } from '@/utils/booking-storage';
 import { getWebTrackingForBooking } from '@/utils/web-tracking';
+import { useReserveCoupon } from '@/components/onboarding/shared';
 
 type BookingStep = 'session-details' | 'slot-selection' | 'confirmation' | 'booking-confirmed';
 
@@ -58,6 +59,7 @@ export default function RepeatOfflinePage() {
 
   const [createAppointment] = useMutation(CREATE_APPOINTMENT);
   const [updatePatient] = useMutation(UPDATE_PATIENT);
+  const reserveCoupon = useReserveCoupon();
   const [sendAppointmentEmail] = useMutation(SEND_APPOINTMENT_EMAIL);
   
   const { data: patientData } = useQuery(GET_USER, {
@@ -259,7 +261,7 @@ export default function RepeatOfflinePage() {
     goToNextStep();
   };
 
-  const handleConfirmBooking = async () => {
+  const handleConfirmBooking = async (couponCode?: string) => {
     if (isCreatingAppointment) return;
     
     setIsCreatingAppointment(true);
@@ -314,6 +316,19 @@ export default function RepeatOfflinePage() {
 
       const appointmentId = appointmentResult.data?.createAppointment?._id;
       if (appointmentId) {
+        if (couponCode) {
+          const reservation = await reserveCoupon({
+            code: couponCode,
+            patientId: bookingData.patientId,
+            appointmentId,
+            centerId: resolvedCenterId,
+            serviceId: bookingData.treatmentId,
+            priceRupees: bookingData.treatmentPrice || 0,
+          });
+          if (!reservation.ok) {
+            alert(reservation.message || "Your booking is confirmed, but this coupon couldn't be applied.");
+          }
+        }
         setBookingData(prev => ({ ...prev, appointmentId }));
         goToNextStep();
       } else {

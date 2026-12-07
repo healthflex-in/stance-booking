@@ -259,6 +259,7 @@ export default function NewUserOfflinePaymentConfirmation({
               applicationId: reservation.usage._id,
               campaignId: reservation.usage.campaign,
               discountPaise: Math.round(reservation.usage.quote?.discountPaise ?? 0),
+              benefitSummary: reservation.benefitSummary,
             };
             console.log('[updateAppointment] CALLING to stamp promotion:', {
               appointmentId,
