@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import { VALIDATE_COUPON } from '@/gql/queries'
 import { Button, Input } from '@/components/ui-atoms'
+import AvailableCouponsDrawer from './AvailableCouponsDrawer'
 
 export type BenefitMechanism =
   | 'ATTRIBUTION_ONLY'
@@ -63,6 +64,7 @@ interface CouponEntryProps {
   patientId?: string
   centerId?: string
   serviceId?: string
+  serviceName?: string
   /** Current line price in paise — used as an estimate; ignored server-side once serviceId resolves a real Service.price. */
   invoiceAmountPaise: number
   onPreviewChange: (preview: CouponPreview | null) => void
@@ -102,6 +104,7 @@ export default function CouponEntry({
   patientId,
   centerId,
   serviceId,
+  serviceName,
   invoiceAmountPaise,
   onPreviewChange,
   disabled,
@@ -116,6 +119,7 @@ export default function CouponEntry({
   const [message, setMessage] = useState<string | null>(null)
   const [preview, setPreview] = useState<CouponPreview | null>(null)
   const [applied, setApplied] = useState(false)
+  const [showAvailableCoupons, setShowAvailableCoupons] = useState(false)
   const autoCheckedRef = useRef(false)
   const lastValidatedScopeRef = useRef<{
     centerId?: string
@@ -374,14 +378,39 @@ export default function CouponEntry({
       ) : null}
 
       {status === 'invalid' && message && (
-        <div
-          role='alert'
-          className='mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5'
-        >
-          <AlertCircle className='w-4 h-4 text-red-600 flex-shrink-0 mt-0.5' />
-          <p className='text-xs text-red-800'>{message}</p>
-        </div>
+        <>
+          <div
+            role='alert'
+            className='mt-3 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5'
+          >
+            <AlertCircle className='w-4 h-4 text-red-600 flex-shrink-0 mt-0.5' />
+            <div className='flex-1'>
+              <p className='text-xs text-red-800'>{message}</p>
+              <button
+                type='button'
+                onClick={() => setShowAvailableCoupons(true)}
+                className='text-xs font-medium text-red-600 hover:text-red-700 mt-1.5'
+              >
+                See other coupons available for you →
+              </button>
+            </div>
+          </div>
+        </>
       )}
+
+      <AvailableCouponsDrawer
+        isOpen={showAvailableCoupons}
+        onClose={() => setShowAvailableCoupons(false)}
+        centerId={centerId}
+        serviceId={serviceId}
+        serviceName={serviceName}
+        patientId={patientId}
+        onSelectCoupon={(coupon) => {
+          setCode(coupon.code)
+          validate(coupon.code)
+        }}
+        disabled={disabled}
+      />
     </div>
   )
 }
