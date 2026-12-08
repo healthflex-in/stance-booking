@@ -2751,3 +2751,24 @@ export const REMOVE_COUPON = gql`
     }
   }
 `;
+
+export const GET_AVAILABLE_COUPONS = gql`
+  query GetAvailableCoupons($input: GetAvailableCouponsInput!) {
+    getAvailableCoupons(input: $input) {
+      _id
+      code
+      campaign {
+        _id
+        name
+        description
+        mechanism
+        benefit
+        communication {
+          preApplicationMessage
+          postApplicationMessage
+        }
+        termsAndConditions
+      }
+    }
+  }
+`;
