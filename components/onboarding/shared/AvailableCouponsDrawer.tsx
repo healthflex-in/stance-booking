@@ -195,6 +195,12 @@ function substituteVariables(
     result = result.replace(/{discount_amount}/g, `${Math.round(amount / 100)}`)
   }
 
+  // Extract fixed promotional price
+  const fixedPrice = benefit?.fixedPricePaise || benefit?.pricePaise || 0
+  if (fixedPrice && fixedPrice > 0) {
+    result = result.replace(/{fixed_price}/g, `₹${Math.round(fixedPrice / 100)}`)
+  }
+
   // Always substitute these generic variables
   result = result.replace(
     /{service_name}/g,
