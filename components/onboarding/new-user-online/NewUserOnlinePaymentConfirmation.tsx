@@ -54,7 +54,11 @@ export default function NewUserOnlinePaymentConfirmation({
   // Coupon: couponPreview is the live validateCoupon preview shown on this
   // screen; effectiveAmount is only updated to the authoritative applyCoupon
   // result once the user actually proceeds to pay (see handleProceedToPayment).
-  const [initialCoupon] = useState<string | undefined>(() => readStoredParams().coupon);
+  // Falls back to ref parameter if coupon is not provided
+  const [initialCoupon] = useState<string | undefined>(() => {
+    const params = readStoredParams();
+    return params.coupon || params.ref;
+  });
   const [couponPreview, setCouponPreview] = useState<CouponPreview | null>(null);
   const [effectiveAmount, setEffectiveAmount] = useState<number>(bookingData.treatmentPrice);
   const invoiceAmountPaise = Math.round(bookingData.treatmentPrice * 100);

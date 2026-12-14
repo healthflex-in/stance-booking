@@ -1,11 +1,13 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { useMutation, useQuery } from '@apollo/client';
 import { CREATE_APPOINTMENT, UPDATE_PATIENT, GET_USER, SEND_APPOINTMENT_EMAIL } from '@/gql/queries';
 import { useBookingAnalytics } from '@/hooks/useBookingAnalytics';
+import { useBookingRouter } from '@/hooks/useBookingRouter';
+import { useStoreBookingParams } from '@/hooks/useStoreBookingParams';
 import {
   RepeatUserOfflineSessionDetails,
   RepeatUserOfflineBookingConfirmed,
@@ -37,7 +39,8 @@ interface BookingData {
 }
 
 export default function RepeatOfflinePage() {
-  const router = useRouter();
+  useStoreBookingParams(); // Store booking params (including ref) on page load
+  const router = useBookingRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;

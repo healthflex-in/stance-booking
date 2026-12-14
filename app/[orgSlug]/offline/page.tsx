@@ -1,15 +1,20 @@
 'use client';
 
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import OfflineOnboarding from '@/components/onboarding/OfflineOnboarding';
 import { getBookingCookies } from '@/utils/booking-cookies';
 import { parseBookingParams, storeBookingParamsInSession, captureUTMParams } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
+import { useBookingRouter } from '@/hooks/useBookingRouter';
+import { useStoreBookingParams } from '@/hooks/useStoreBookingParams';
 
 export default function OfflinePage() {
+  console.log('[OfflinePage RENDER] Component rendering at:', typeof window !== 'undefined' ? window.location.href : 'SSR');
+
+  useStoreBookingParams(); // Store booking params (including ref) on page load
   const params = useParams();
-  const router = useRouter();
+  const router = useBookingRouter();
   const searchParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
   const orgSlug = params.orgSlug as string;
   const [centerId, setCenterId] = useState('');
