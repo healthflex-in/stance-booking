@@ -54,7 +54,11 @@ export default function NewUserOfflinePaymentConfirmation({
   // appointment for the eventual full invoice), but only ever changes the
   // amount actually charged here when the chosen option is the full payment
   // — never the booking token (see CouponEntry's discountAppliesNow).
-  const [initialCoupon] = useState<string | undefined>(() => readStoredParams().coupon);
+  // Falls back to ref parameter if coupon is not provided
+  const [initialCoupon] = useState<string | undefined>(() => {
+    const params = readStoredParams();
+    return params.coupon || params.ref;
+  });
   const [couponPreview, setCouponPreview] = useState<CouponPreview | null>(null);
   const [effectiveAmount, setEffectiveAmount] = useState<number | null>(null);
   const [applyCoupon] = useMutation(APPLY_COUPON);

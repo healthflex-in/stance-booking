@@ -65,11 +65,13 @@ interface BookingData {
 }
 
 function BookPageContent() {
+  console.log('[OrgHomePage RENDER] Component rendering at:', typeof window !== 'undefined' ? window.location.href : 'SSR');
+
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;
-  
+
   const [mounted, setMounted] = useState(false);
   const [currentStep, setCurrentStep] = useState<BookingStep>('patient-onboarding');
   const [bookingData, setBookingData] = useState<Partial<BookingData>>({});
@@ -142,10 +144,12 @@ function BookPageContent() {
 
     // Parse URL params and store in session storage
     const parsedParams = parseBookingParams(searchParams);
+    console.log('[OrgHomePage] Parsed booking params from URL:', parsedParams);
 
     if (Object.keys(parsedParams).length > 0) {
       storeBookingParamsInSession(parsedParams);
       parsedParamsRef.current = parsedParams;
+      console.log('[OrgHomePage] ✓ Stored booking params, ref:', parsedParams.ref);
 
       // If patientId is present, skip onboarding and redirect to the appropriate flow page
       if (parsedParams.patientId) {
