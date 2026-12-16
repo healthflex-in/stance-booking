@@ -7,7 +7,7 @@ import RazorpayScriptLoader from '@/components/loader/RazorpayScriptLoader';
 import { SimplifiedPatientOnboarding } from '@/components/onboarding/shared';
 import { getOrganizationBySlug, getDefaultCenterId } from '@/utils/booking-config';
 import { setBookingCookies, getBookingCookies } from '@/utils/booking-cookies';
-import { parseBookingParams, storeBookingParamsInSession, captureUTMParams, BookingParams } from '@/utils/booking-params';
+import { parseBookingParams, storeBookingParamsInSession, captureUTMParams, clearReferralParamsIfAbsent, BookingParams } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
 
 /**
@@ -85,7 +85,10 @@ function BookPageContent() {
     initializedRef.current = true;
     
     setMounted(true);
-    
+
+    // Must run before captureTrackingParams, which copies tab storage back into localStorage.
+    clearReferralParamsIfAbsent(searchParams);
+
     // Capture UTM params immediately before anything cleans up the URL.
     // Must run unconditionally — even when there are no booking params in
     // the URL — so utm_source=facebook&utm_term=page landing URLs are tracked.
