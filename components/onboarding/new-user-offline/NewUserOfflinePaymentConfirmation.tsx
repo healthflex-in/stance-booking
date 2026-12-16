@@ -13,7 +13,7 @@ import { useContainerDetection } from '@/hooks/useContainerDetection';
 import { Button } from '@/components/ui-atoms';
 import { BookingAnalytics } from '@/services/booking-analytics';
 import { StanceHealthLoader } from '@/components/loader/StanceHealthLoader';
-import { CouponEntry, type CouponPreview } from '@/components/onboarding/shared';
+import { CouponEntry, useReleaseCoupon, rememberCouponReservation, type CouponPreview } from '@/components/onboarding/shared';
 import { isParamFromUrl } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
 import { getBookingCookies } from '@/utils/booking-cookies';
@@ -62,6 +62,7 @@ export default function NewUserOfflinePaymentConfirmation({
   const [couponPreview, setCouponPreview] = useState<CouponPreview | null>(null);
   const [effectiveAmount, setEffectiveAmount] = useState<number | null>(null);
   const [applyCoupon] = useMutation(APPLY_COUPON);
+  const releaseCoupon = useReleaseCoupon();
   const [updateAppointment] = useMutation(UPDATE_APPOINTMENT);
 
   const { data: centersData, loading: centersLoading } = useQuery(GET_CENTERS);
@@ -258,6 +259,7 @@ export default function NewUserOfflinePaymentConfirmation({
             campaign: reservation?.usage?.campaign,
           });
           if (reservation?.ok && reservation.usage) {
+            rememberCouponReservation(reservation.usage._id);
             const promotionInput = {
               code: couponPreview.code,
               applicationId: reservation.usage._id,
@@ -301,6 +303,7 @@ export default function NewUserOfflinePaymentConfirmation({
       setIsProcessingPayment(true);
     } catch (error) {
       console.error('Error creating appointment:', error);
+      await releaseCoupon();
       setAmountError('Failed to create appointment. Please try again.');
       setIsCreatingAppointment(false);
     }
@@ -346,6 +349,7 @@ export default function NewUserOfflinePaymentConfirmation({
           onNext();
         }}
         onPaymentFailure={async (error) => {
+          await releaseCoupon();
           const appointmentId = bookingStorage.getItem('appointmentId') || undefined;
           analytics?.trackPaymentFailure(typeof error === 'string' ? error : error?.description || 'Payment failed', appointmentId);
           setIsProcessingPayment(false);

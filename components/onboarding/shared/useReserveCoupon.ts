@@ -1,5 +1,8 @@
 import { useMutation } from '@apollo/client';
-import { APPLY_COUPON } from '@/gql/queries';
+import { APPLY_COUPON, REMOVE_COUPON } from '@/gql/queries';
+import { bookingStorage } from '@/utils/booking-storage';
+
+const USAGE_KEY = 'couponUsageId';
 import { getWebTrackingForBooking } from '@/utils/web-tracking';
 
 interface ReserveCouponArgs {
@@ -45,12 +48,43 @@ export function useReserveCoupon() {
       });
       const result = data?.applyCoupon;
       if (result?.ok) {
+        if (result.usage?._id) bookingStorage.setItem(USAGE_KEY, String(result.usage._id));
         return { ok: true, netPaise: result.usage?.quote?.netPaise ?? undefined };
       }
       return { ok: false, message: result?.message ?? undefined };
     } catch (error) {
       console.error('⚠️ applyCoupon failed:', error);
       return { ok: false };
+    }
+  };
+}
+
+/** Remember a reservation made elsewhere, so a failed payment can give it back. */
+export function rememberCouponReservation(usageId: unknown) {
+  if (usageId) bookingStorage.setItem(USAGE_KEY, String(usageId));
+}
+
+/** Forget it once the booking is paid, so it is never released by mistake. */
+export function forgetCouponReservation() {
+  bookingStorage.removeItem(USAGE_KEY);
+}
+
+/**
+ * Gives the reserved coupon back when a booking attempt fails (payment error,
+ * order could not be created). Without this the code stays "used" by a booking
+ * that never happened. Never throws.
+ */
+export function useReleaseCoupon() {
+  const [removeCoupon] = useMutation(REMOVE_COUPON);
+
+  return async () => {
+    const usageId = bookingStorage.getItem(USAGE_KEY);
+    if (!usageId) return;
+    bookingStorage.removeItem(USAGE_KEY);
+    try {
+      await removeCoupon({ variables: { usageId } });
+    } catch (error) {
+      console.error('⚠️ Could not release the coupon:', error);
     }
   };
 }

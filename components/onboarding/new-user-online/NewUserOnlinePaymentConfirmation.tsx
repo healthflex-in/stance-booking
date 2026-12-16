@@ -12,7 +12,7 @@ import { getWebTrackingForBooking } from '@/utils/web-tracking';
 import { readStoredParams } from '@/lib/tracking';
 import { Button } from '@/components/ui-atoms';
 import { StanceHealthLoader } from '@/components/loader/StanceHealthLoader';
-import { EmailCollectionModal, CouponEntry, formatPaiseAsRupees, type CouponPreview } from '@/components/onboarding/shared';
+import { EmailCollectionModal, CouponEntry, formatPaiseAsRupees, useReleaseCoupon, rememberCouponReservation, forgetCouponReservation, type CouponPreview } from '@/components/onboarding/shared';
 import { useMobileFlowAnalytics } from '@/services/mobile-analytics';
 import { bookingStorage } from '@/utils/booking-storage';
 import { getBookingCookies } from '@/utils/booking-cookies';
@@ -81,6 +81,7 @@ export default function NewUserOnlinePaymentConfirmation({
   const [updatePatient] = useMutation(UPDATE_PATIENT);
   const [sendAppointmentEmail] = useMutation(SEND_APPOINTMENT_EMAIL);
   const [applyCoupon] = useMutation(APPLY_COUPON);
+  const releaseCoupon = useReleaseCoupon();
   const [updateAppointment] = useMutation(UPDATE_APPOINTMENT);
 
   const currentCenter = centersData?.centers.find((c: any) => c._id === bookingData.centerId);
@@ -223,6 +224,7 @@ export default function NewUserOnlinePaymentConfirmation({
             campaign: reservation?.usage?.campaign,
           });
           if (reservation?.ok && reservation.usage?.quote?.netPaise != null) {
+            rememberCouponReservation(reservation.usage._id);
             finalAmount = reservation.usage.quote.netPaise / 100;
             const promotionInput = {
               code: couponPreview.code,
@@ -281,6 +283,7 @@ export default function NewUserOnlinePaymentConfirmation({
       clearTimeout(timeoutId);
       console.error('❌ Error creating appointment:', error);
       console.error('❌ Error details:', error.message, error.graphQLErrors);
+      await releaseCoupon();
       setAmountError('Failed to create appointment. Please try again.');
       setIsCreatingAppointment(false);
     }
@@ -326,6 +329,7 @@ export default function NewUserOnlinePaymentConfirmation({
           }
           
           const storedAppointmentId = bookingStorage.getItem('appointmentId');
+          forgetCouponReservation();
           bookingStorage.removeItem('appointmentId');
           bookingStorage.removeItem('paymentType');
           bookingStorage.removeItem('paymentAmount');
@@ -335,6 +339,7 @@ export default function NewUserOnlinePaymentConfirmation({
           }
         }}
         onPaymentFailure={async (error) => {
+          await releaseCoupon();
           setIsProcessingPayment(false);
           bookingStorage.removeItem('paymentType');
           bookingStorage.removeItem('paymentAmount');

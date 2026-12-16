@@ -111,6 +111,31 @@ export function storeBookingParamsInSession(params: BookingParams): void {
 }
 
 
+/**
+ * Landing on the booking home without ?ref= / ?coupon= starts a fresh booking:
+ * forget the code from an earlier visit so it isn't pre-filled on the payment page.
+ * Both stores must be cleared — tab storage, and localStorage "stance_tracking",
+ * which the payment pages read and which otherwise survives across visits.
+ */
+export function clearReferralParamsIfAbsent(searchParams: URLSearchParams): void {
+  if (typeof window === 'undefined') return;
+  const keys = (['ref', 'coupon'] as const).filter((key) => !searchParams.get(key));
+  if (keys.length === 0) return;
+
+  try {
+    for (const key of keys) tabStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
+
+  try {
+    const raw = window.localStorage.getItem('stance_tracking');
+    if (!raw) return;
+    const tracking = JSON.parse(raw) as Record<string, string>;
+    if (!keys.some((key) => key in tracking)) return;
+    for (const key of keys) delete tracking[key];
+    window.localStorage.setItem('stance_tracking', JSON.stringify(tracking));
+  } catch { /* storage unavailable or corrupt */ }
+}
+
 const UTM_KEYS = [
   'utm_source', 'utm_medium', 'utm_campaign', 'utm_id',
   'utm_term', 'utm_content', 'utm_adgroup', 'utm_matchtype',
