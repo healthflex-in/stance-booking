@@ -161,10 +161,15 @@ export default function AvailableCouponsDrawer({
 
 function substituteVariables(
   text: string,
-  benefit: any,
+  rawBenefit: any,
   serviceName?: string,
+  mechanism?: string,
 ): string {
   if (!text) return text
+
+  // Referral campaigns: the patient applying the code gets the referee side
+  const benefit = rawBenefit?.refereeBenefit ?? rawBenefit
+  const isCredit = mechanism === 'FUTURE_CREDIT'
 
   let result = text
 
@@ -191,7 +196,7 @@ function substituteVariables(
 
   // Extract flat discount amount
   const amount = benefit?.amountPaise || benefit?.flatAmountPaise || 0
-  if (amount && amount > 0) {
+  if (amount && amount > 0 && !isCredit) {
     result = result.replace(/{discount_amount}/g, `${Math.round(amount / 100)}`)
   }
 
@@ -206,9 +211,51 @@ function substituteVariables(
     /{service_name}/g,
     serviceName || 'your selected service',
   )
-  result = result.replace(/{actual_discount}/g, 'your discount')
+  // Credit / sessions campaigns (credit amount is `amountPaise` on FUTURE_CREDIT)
+  const creditAmount = isCredit && amount ? Math.round(amount / 100) : undefined
+  if (creditAmount !== undefined) {
+    result = result.replace(/{credit_amount}/g, `${creditAmount}`)
+  }
+  if (benefit?.validDays) {
+    result = result.replace(/{credit_valid_days}/g, `${benefit.validDays}`)
+  }
+  const sessionCount = benefit?.sessionCount ?? benefit?.freeSessionCount
+  if (sessionCount) {
+    result = result
+      .replace(/{session_count}/g, `${sessionCount}`)
+      .replace(/{bonus_session_count}/g, `${sessionCount}`)
+      .replace(/{free_session_count}/g, `${sessionCount}`)
+  }
+  // Dual-sided referral: what the referrer earns (the referee side was unwrapped above)
+  const referrer = rawBenefit?.referrerBenefit
+  if (referrer?.amountPaise) {
+    result = result.replace(
+      /{referrer_credit_amount}/g,
+      `${Math.round(referrer.amountPaise / 100)}`,
+    )
+    result = result.replace(
+      /{referrer_credit_valid_days}/g,
+      `${referrer.validDays ?? 365}`,
+    )
+  }
+  if (rawBenefit?.refereeBenefit) {
+    result = result.replace(/{referrer_name}/g, 'your friend')
+  }
+  // What the patient stands to get (before applying)
+  const expected =
+    creditAmount ??
+    (amount ? Math.round(amount / 100) : undefined) ??
+    (fixedPrice ? Math.round(fixedPrice / 100) : undefined)
+  if (expected !== undefined) {
+    result = result.replace(/{actual_discount}/g, `${expected}`)
+  }
 
+  // Never show raw placeholders to a patient
   return result
+    .replace(/\{[a-z_]+\}/gi, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,!?])/g, '$1')
+    .trim()
 }
 
 function CouponCard({
@@ -267,6 +314,7 @@ function CouponCard({
                   coupon.campaign.communication.preApplicationMessage,
                   coupon.campaign.benefit,
                   serviceName,
+                  coupon.campaign.mechanism,
                 )}
               </p>
             </div>

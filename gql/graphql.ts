@@ -2579,7 +2579,9 @@ export enum ExternalType {
   Doctor = 'DOCTOR',
   GymTrainer = 'GYM_TRAINER',
   Partnership = 'PARTNERSHIP',
-  ReferringDoctorGp = 'REFERRING_DOCTOR_GP'
+  ReferringDoctorGp = 'REFERRING_DOCTOR_GP',
+  Influencer = 'INFLUENCER',
+  RunClub = 'RUN_CLUB'
 }
 
 export type File = DataRow & {
@@ -7088,7 +7090,9 @@ export enum ReferralType {
   External = 'EXTERNAL',
   Other = 'OTHER',
   Partnership = 'PARTNERSHIP',
-  Patient = 'PATIENT'
+  Patient = 'PATIENT',
+  Influencer = 'INFLUENCER',
+  RunClub = 'RUN_CLUB'
 }
 
 export type RefreshResult = {
