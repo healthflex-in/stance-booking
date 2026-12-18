@@ -302,7 +302,7 @@ export default function CouponEntry({
         </div>
         <Button
           type='button'
-          variant='secondary'
+          variant='primary'
           size='md'
           onClick={handleApply}
           isLoading={status === 'checking'}
