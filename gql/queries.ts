@@ -2718,6 +2718,39 @@ export const VALIDATE_COUPON = gql`
   }
 `;
 
+// Who a referral code belongs to — no eligibility/patient/appointment checks,
+// just ownership. Used to tag a brand-new patient's referral attribution the
+// moment they're created (Lead, on phone verify), before any appointment
+// exists for validateCoupon/applyCoupon to run against.
+export const COUPON_OWNER_LOOKUP = gql`
+  query CouponOwnerLookup($code: String!) {
+    couponCodeByCode(code: $code) {
+      status
+      ownerPatient
+      ownerExternalUser
+      ownerPatientDetails {
+        _id
+        profileData {
+          ... on Patient {
+            firstName
+            lastName
+          }
+        }
+      }
+      ownerExternalUserDetails {
+        _id
+        profileData {
+          ... on External {
+            firstName
+            lastName
+            externalType
+          }
+        }
+      }
+    }
+  }
+`;
+
 // Reserves the benefit against a booking. Requires a real appointmentId —
 // call only after createAppointment has succeeded.
 export const APPLY_COUPON = gql`

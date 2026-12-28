@@ -20,6 +20,7 @@ import {
   GET_CONSULTANTS,
   PATIENT_EXISTS,
   PATIENT_BY_PHONE,
+  COUPON_OWNER_LOOKUP,
 } from '@/gql/queries';
 import { useDebounce } from '@/hooks';
 import { useContainerDetection } from '@/hooks/useContainerDetection';
@@ -28,6 +29,8 @@ import WhatsAppButton from './WhatsAppButton';
 import Popup from "./Popup";
 import LeadDetectionModal from './LeadDetectionModal';
 import { getBookingCookies } from '@/utils/booking-cookies';
+import { readStoredParams } from '@/lib/tracking';
+import { resolveCouponOwnerReferral } from '@/utils/coupon-referral';
 
 interface MobilePatientOnboardingProps {
   centerId: string;
@@ -189,6 +192,30 @@ export default function MobilePatientOnboarding({
       fetchPolicy: 'network-only',
     }
   );
+
+  const [lookupCouponOwner] = useLazyQuery(COUPON_OWNER_LOOKUP, {
+    fetchPolicy: 'network-only',
+  });
+
+  // Resolves ?coupon=/?ref= into category/referral for a brand-new patient —
+  // never overrides an explicit manual referral-source selection already
+  // made in the form. Never throws — a broken/unknown/inactive code must
+  // never block account creation.
+  const resolveNewPatientReferralFields = React.useCallback(async (): Promise<
+    { category: string; referral?: { type: string; user?: string; name?: string } }
+  > => {
+    const params = readStoredParams();
+    const code = params.coupon || params.ref;
+    if (!code) return { category: 'WEBSITE' };
+    try {
+      const { data } = await lookupCouponOwner({ variables: { code } });
+      const resolved = resolveCouponOwnerReferral(data?.couponCodeByCode);
+      if (resolved) return resolved;
+    } catch (error) {
+      console.error('[referral] coupon owner lookup failed — defaulting to WEBSITE', error);
+    }
+    return { category: 'WEBSITE' };
+  }, [lookupCouponOwner]);
 
   // Mutations
   const [updatePatientMutation] = useMutation(UPDATE_PATIENT);
@@ -395,12 +422,20 @@ export default function MobilePatientOnboarding({
     localStorage.setItem('mobile-organizationID', organizationId);
     localStorage.setItem('mobile-centreID', finalCenterId);
 
+    // formData.category/.referral only carry a value when the user manually
+    // picked a referral source in this form — never override that explicit
+    // choice with a coupon-derived guess.
+    const hasManualReferral = formData.category === 'REFERRAL' && !!formData.referral.type;
+    const { category: resolvedCategory, referral: resolvedReferral } = hasManualReferral
+      ? { category: formData.category, referral: undefined }
+      : await resolveNewPatientReferralFields();
+
     const input = {
       bio: formData.bio,
       phone: formData.phone,
       gender: formData.gender,
       centers: [finalCenterId],
-      category: formData.category,
+      category: resolvedCategory,
       lastName: formData.lastName,
       firstName: formData.firstName,
       patientType: patientTypeMap[formData.patientType],
@@ -408,7 +443,8 @@ export default function MobilePatientOnboarding({
       ...(formData.email && { email: formData.email }),
       ...(formData.cohort && { cohort: formData.cohort }),
       ...(formData.consultant && { consultant: formData.consultant === "any" ? null : formData.consultant, }),
-      ...(formData.category === 'REFERRAL' &&
+      ...(resolvedReferral && { referral: resolvedReferral }),
+      ...(hasManualReferral &&
         formData.referral.type && {
           referral: {
             type: formData.referral.type,
