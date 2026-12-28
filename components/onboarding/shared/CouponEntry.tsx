@@ -312,7 +312,7 @@ export default function CouponEntry({
           disabled={disabled || !code.trim() || status === 'checking' || applied}
         >
           {status === 'checking' ? (
-            'Applying…'
+            'Checking…'
           ) : applied ? (
             <span className='flex items-center gap-1.5'>
               <CheckCircle2 className='w-4 h-4' />
