@@ -308,7 +308,7 @@ export default function CouponEntry({
           isLoading={status === 'checking'}
           disabled={disabled || !code.trim() || status === 'checking'}
         >
-          {status === 'checking' ? 'Checking…' : 'Check'}
+          {status === 'checking' ? 'Applying…' : 'Apply'}
         </Button>
       </div>
 
@@ -325,7 +325,7 @@ export default function CouponEntry({
                   <CheckCircle2 className='w-5 h-5 text-green-600 flex-shrink-0 mt-0.5' />
                   <div className='min-w-0'>
                     <p className='text-sm font-semibold text-green-900'>
-                      {preview.code} checked
+                      {preview.code} applied
                     </p>
                     <p className='text-xs text-green-800 mt-0.5'>
                       {preview.postApplicationMessage
