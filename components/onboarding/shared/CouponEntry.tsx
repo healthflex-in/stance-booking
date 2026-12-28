@@ -168,11 +168,13 @@ export default function CouponEntry({
           termsAndConditions: result.campaign?.termsAndConditions ?? undefined,
         }
         setStatus('valid')
+        setApplied(true)
         setPreview(nextPreview)
         lastValidatedScopeRef.current = { centerId, serviceId }
         onPreviewChange(nextPreview)
       } else {
         setStatus('invalid')
+        setApplied(false)
         setMessage(result?.message || "This code isn't valid")
         setPreview(null)
         onPreviewChange(null)
@@ -180,6 +182,7 @@ export default function CouponEntry({
     } catch (err) {
       console.error('❌ validateCoupon failed:', err)
       setStatus('invalid')
+      setApplied(false)
       setMessage('Could not check this code right now. Please try again.')
       setPreview(null)
       onPreviewChange(null)
