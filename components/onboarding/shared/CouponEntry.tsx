@@ -306,9 +306,18 @@ export default function CouponEntry({
           size='md'
           onClick={handleApply}
           isLoading={status === 'checking'}
-          disabled={disabled || !code.trim() || status === 'checking'}
+          disabled={disabled || !code.trim() || status === 'checking' || applied}
         >
-          {status === 'checking' ? 'Applying…' : 'Apply'}
+          {status === 'checking' ? (
+            'Applying…'
+          ) : applied ? (
+            <span className='flex items-center gap-1.5'>
+              <CheckCircle2 className='w-4 h-4' />
+              Applied
+            </span>
+          ) : (
+            'Apply'
+          )}
         </Button>
       </div>
 
