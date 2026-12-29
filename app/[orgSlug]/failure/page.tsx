@@ -1,12 +1,15 @@
 'use client';
 
 import React from 'react';
-import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { XCircle, ArrowLeft, Home } from 'lucide-react';
 import { Button } from '@/components/ui-atoms';
+import { useBookingRouter } from '@/hooks/useBookingRouter';
+import { useStoreBookingParams } from '@/hooks/useStoreBookingParams';
 
 export default function FailurePage() {
-  const router = useRouter();
+  useStoreBookingParams(); // Store booking params (including ref) on page load
+  const router = useBookingRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;

@@ -5,12 +5,14 @@ import { useMutation, useLazyQuery, useQuery } from '@apollo/client';
 import { toast } from 'sonner';
 import { User } from 'lucide-react';
 import { StanceHealthLoader } from '@/components/loader/StanceHealthLoader';
-import { CREATE_PATIENT, PATIENT_EXISTS, PATIENT_BY_PHONE, GET_CENTERS, CHECK_PATIENT_BY_PHONE, ADD_PATIENT_TO_ORGANIZATION, SEND_EMAIL_OTP, VERIFY_EMAIL_OTP, UPDATE_PATIENT } from '@/gql/queries';
+import { CREATE_PATIENT, PATIENT_EXISTS, PATIENT_BY_PHONE, GET_CENTERS, CHECK_PATIENT_BY_PHONE, ADD_PATIENT_TO_ORGANIZATION, SEND_EMAIL_OTP, VERIFY_EMAIL_OTP, UPDATE_PATIENT, COUPON_OWNER_LOOKUP } from '@/gql/queries';
 import { useContainerDetection } from '@/hooks/useContainerDetection';
 import { useMobileFlowAnalytics } from '@/services/mobile-analytics';
 import { getBookingCookies } from '@/utils/booking-cookies';
 import { captureUTMParams } from '@/utils/booking-params';
 import { getWebTrackingForBooking } from '@/utils/web-tracking';
+import { readStoredParams } from '@/lib/tracking';
+import { resolveCouponOwnerReferral } from '@/utils/coupon-referral';
 import SessionTypeSelectionModal from './SessionTypeSelectionModal';
 import CrossOrgModal from './CrossOrgModal';
 import NewUserServiceModal from './NewUserServiceModal';
@@ -108,6 +110,30 @@ export default function SimplifiedPatientOnboarding({
   const [checkPatientByPhone] = useLazyQuery(CHECK_PATIENT_BY_PHONE, {
     fetchPolicy: 'network-only',
   });
+
+  const [lookupCouponOwner] = useLazyQuery(COUPON_OWNER_LOOKUP, {
+    fetchPolicy: 'network-only',
+  });
+
+  // Resolves ?coupon=/?ref= into category/referral for the Lead patient
+  // created on phone verify. Never throws — a broken/unknown/inactive code
+  // must never block account creation, same principle as a coupon problem
+  // never blocking a booking.
+  const resolveLeadReferralFields = React.useCallback(async (): Promise<
+    { category: string; referral?: { type: string; user?: string; name?: string } }
+  > => {
+    const params = readStoredParams();
+    const code = params.coupon || params.ref;
+    if (!code) return { category: 'WEBSITE' };
+    try {
+      const { data } = await lookupCouponOwner({ variables: { code } });
+      const resolved = resolveCouponOwnerReferral(data?.couponCodeByCode);
+      if (resolved) return resolved;
+    } catch (error) {
+      console.error('[referral] coupon owner lookup failed — defaulting to WEBSITE', error);
+    }
+    return { category: 'WEBSITE' };
+  }, [lookupCouponOwner]);
 
   const [addPatientToOrg, { loading: addingToOrg }] = useMutation(ADD_PATIENT_TO_ORGANIZATION, {
     onCompleted: (data) => {
@@ -435,12 +461,14 @@ export default function SimplifiedPatientOnboarding({
       } else {
         // New patient - create patient immediately in DB as a LEAD with phone & web tracking
         const webTracking = getWebTrackingForBooking();
+        const { category: leadCategory, referral: leadReferral } = await resolveLeadReferralFields();
         const input = {
           phone: formData.phone,
           firstName: 'Lead',
           gender: 'MALE',
           centers: [centerId],
-          category: 'WEBSITE',
+          category: leadCategory,
+          ...(leadReferral && { referral: leadReferral }),
           patientType: 'OP_Patient',
           cohort: 'SURGICAL',
           ...(webTracking && { webTracking }),
@@ -632,7 +660,12 @@ export default function SimplifiedPatientOnboarding({
       return;
     }
 
-    // Fallback if createdPatientId wasn't set
+    // Fallback if createdPatientId wasn't set. formData.referral is a manually
+    // picked "how did you hear about us" source — if the user chose one,
+    // never override it with the coupon-derived guess.
+    const { category: fallbackCategory, referral: fallbackReferral } = formData.referral.type
+      ? { category: 'WEBSITE', referral: formData.referral }
+      : await resolveLeadReferralFields();
     const input = {
       phone: formData.phone,
       firstName: formData.firstName,
@@ -642,10 +675,10 @@ export default function SimplifiedPatientOnboarding({
       bio: formData.bio || '',
       dob: dobTimestamp,
       centers: [centerId],
-      category: 'WEBSITE',
+      category: fallbackCategory,
       patientType: 'OP_Patient',
       cohort: 'SURGICAL',
-      referral: formData.referral.type ? formData.referral : undefined,
+      ...(fallbackReferral && { referral: fallbackReferral }),
       ...(webTracking && { webTracking }),
     };
 

@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { useBookingAnalytics } from '@/hooks/useBookingAnalytics';
+import { useBookingRouter } from '@/hooks/useBookingRouter';
+import { useStoreBookingParams } from '@/hooks/useStoreBookingParams';
 import { NewUserOfflineBookingConfirmed, NewUserOfflinePaymentConfirmation, NewUserOfflineSessionDetails, NewUserOfflineSlotSelection } from '@/components/onboarding/new-user-offline';
 import { parseBookingParams, storeBookingParamsInSession, captureUTMParams } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
@@ -32,7 +34,8 @@ interface BookingData {
 }
 
 export default function NewOfflinePage() {
-  const router = useRouter();
+  useStoreBookingParams(); // Store booking params (including ref) on page load
+  const router = useBookingRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;

@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter, useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { getBookingCookies } from '@/utils/booking-cookies';
 import { useBookingAnalytics } from '@/hooks/useBookingAnalytics';
+import { useBookingRouter } from '@/hooks/useBookingRouter';
+import { useStoreBookingParams } from '@/hooks/useStoreBookingParams';
 import { parseBookingParams, storeBookingParamsInSession, captureUTMParams } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
 import { resolveInitialStep } from '@/utils/booking-step-navigation';
@@ -41,7 +43,8 @@ interface BookingData {
 }
 
 export default function NewOnlinePage() {
-  const router = useRouter();
+  useStoreBookingParams(); // Store booking params (including ref) on page load
+  const router = useBookingRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;

@@ -119,9 +119,16 @@ export enum Action {
   Create = 'CREATE',
   Delete = 'DELETE',
   Edit = 'EDIT',
+  Export = 'EXPORT',
   Invite = 'INVITE',
   Manage = 'MANAGE',
+  /** Toggle automated WhatsApp sendMessage on a patient profile */
+  ManageMessaging = 'MANAGE_MESSAGING',
+  MaskPii = 'MASK_PII',
   Reject = 'REJECT',
+  SendLink = 'SEND_LINK',
+  /** Pay by POS — currently only grantable on the ADVANCE resource. */
+  UsePos = 'USE_POS',
   View = 'VIEW',
   Waive = 'WAIVE'
 }
@@ -193,6 +200,10 @@ export type Advance = BaseAdvance & DataRow & {
   receipt?: Maybe<Receipt>;
   total: Scalars['Float']['output'];
   updatedAt: Scalars['Timestamp']['output'];
+  /** Set on the new advance. Points at the package advance this one replaced. */
+  upgradedFrom?: Maybe<Advance>;
+  /** Set on the old advance once an upgrade has been committed. */
+  upgradedTo?: Maybe<Advance>;
   version: Scalars['Int']['output'];
 };
 
@@ -200,6 +211,8 @@ export type AdvanceFilter = {
   centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   organization?: InputMaybe<Scalars['ObjectID']['input']>;
   patient?: InputMaybe<Scalars['ObjectID']['input']>;
+  /** Each advance's reconciliation status — the same live lookup behind its row icon, not a stored field. */
+  reconStatus?: InputMaybe<Array<ReconciliationRowStatus>>;
 };
 
 export type AdvanceItem = {
@@ -223,6 +236,8 @@ export type AdvanceItemBalance = {
   description?: Maybe<Scalars['String']['output']>;
   item?: Maybe<Package>;
   packageName?: Maybe<Scalars['String']['output']>;
+  /** Remaining sessions for the package owner. */
+  sessionBalance?: Maybe<Scalars['Int']['output']>;
   /** Sessions included in this package (enriched from live Package data) */
   sessionCount?: Maybe<Scalars['Int']['output']>;
   /** Price per session (enriched from live Package data) */
@@ -235,6 +250,36 @@ export type AdvanceItemWithBalance = {
   __typename?: 'AdvanceItemWithBalance';
   advanceItem?: Maybe<AdvanceItemBalance>;
   currentBalance: Scalars['Float']['output'];
+};
+
+/**
+ * Live status of a pending package/advance "Pay by Link" purchase. The
+ * dashboard subscribes to this while waiting for the patient to pay. Keyed by
+ * the PaymentLink id rather than an advance id — no Advance exists until the
+ * link is paid.
+ */
+export type AdvancePaymentWatch = {
+  __typename?: 'AdvancePaymentWatch';
+  /** Set once payment succeeds and the Advance has actually been created. */
+  advanceId?: Maybe<Scalars['ObjectID']['output']>;
+  amount?: Maybe<Scalars['Float']['output']>;
+  /**
+   * True when Razorpay captured the payment but the Advance could not be
+   * created automatically (e.g. a patient control or credit balance changed
+   * between sending the link and it being paid). The money is with Razorpay —
+   * a human has to create the advance by hand and reconcile.
+   */
+  needsReconciliation?: Maybe<Scalars['Boolean']['output']>;
+  paymentLinkId: Scalars['ObjectID']['output'];
+  /**
+   * Set when the Advance was created but its preferred-timing slot could not
+   * be (e.g. a genuine duplicate by the time payment landed). Non-fatal — the
+   * package is still granted; staff add the slot by hand.
+   */
+  preferredTimingError?: Maybe<Scalars['String']['output']>;
+  settlementError?: Maybe<Scalars['String']['output']>;
+  shortUrl?: Maybe<Scalars['String']['output']>;
+  status: PaymentLinkStatus;
 };
 
 export enum AdvanceSortField {
@@ -307,68 +352,155 @@ export type AgentAssessmentInput = {
   subjectiveAssessment?: InputMaybe<AgentSubjectiveInput>;
 };
 
-/** Detailed clinical history */
+/** Chief complaints, clinical history and pain score */
 export type AgentClinicalDetails = {
   __typename?: 'AgentClinicalDetails';
-  chiefComplaint?: Maybe<Scalars['String']['output']>;
-  clinicalHistory?: Maybe<Scalars['String']['output']>;
-  duration?: Maybe<Scalars['String']['output']>;
+  chiefComplaints?: Maybe<Scalars['String']['output']>;
+  clientHistory?: Maybe<Scalars['String']['output']>;
+  nprs?: Maybe<Scalars['String']['output']>;
 };
 
 export type AgentClinicalDetailsInput = {
-  chiefComplaint?: InputMaybe<Scalars['String']['input']>;
-  clinicalHistory?: InputMaybe<Scalars['String']['input']>;
-  duration?: InputMaybe<Scalars['String']['input']>;
+  chiefComplaints?: InputMaybe<Scalars['String']['input']>;
+  clientHistory?: InputMaybe<Scalars['String']['input']>;
+  nprs?: InputMaybe<Scalars['String']['input']>;
 };
 
-/** First-time assessment details for Agent Reports */
+export type AgentFirstAdvice = {
+  __typename?: 'AgentFirstAdvice';
+  advice?: Maybe<Scalars['String']['output']>;
+};
+
+export type AgentFirstAdviceInput = {
+  advice?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** First assessment details for Agent Reports (dashboard field set) */
 export type AgentFirstAssessment = {
   __typename?: 'AgentFirstAssessment';
+  advice?: Maybe<AgentFirstAdvice>;
   clinicalDetails?: Maybe<AgentClinicalDetails>;
-  objectiveAssessments?: Maybe<Array<Maybe<AgentPhysio>>>;
-  objectiveGoals?: Maybe<Array<Maybe<AgentObjectiveGoal>>>;
-  patientAdvice?: Maybe<AgentPatientAdvice>;
-  recommendation?: Maybe<Array<Maybe<AgentRecommendationEntry>>>;
-  subjectiveAssessments?: Maybe<Array<Maybe<AgentSubjectiveAssessment>>>;
-  subjectiveGoals?: Maybe<Array<Maybe<AgentSubjectiveGoal>>>;
+  doctorsNote?: Maybe<Scalars['String']['output']>;
+  objectiveAssessment?: Maybe<AgentFirstObjectiveAssessment>;
+  patientGoals?: Maybe<AgentFirstPatientGoals>;
+  provisionalDiagnosis?: Maybe<AgentFirstProvisionalDiagnosis>;
+  recommendations?: Maybe<Array<Maybe<AgentFirstRecommendation>>>;
+  subjectiveAssessment?: Maybe<AgentFirstSubjectiveAssessment>;
 };
 
 export type AgentFirstAssessmentInput = {
+  advice?: InputMaybe<AgentFirstAdviceInput>;
   clinicalDetails?: InputMaybe<AgentClinicalDetailsInput>;
-  objectiveAssessments?: InputMaybe<Array<InputMaybe<AgentPhysioInput>>>;
-  objectiveGoals?: InputMaybe<Array<InputMaybe<AgentObjectiveGoalInput>>>;
-  patientAdvice?: InputMaybe<AgentPatientAdviceInput>;
-  recommendation?: InputMaybe<Array<InputMaybe<AgentRecommendationEntryInput>>>;
-  subjectiveAssessments?: InputMaybe<Array<InputMaybe<AgentSubjectiveAssessmentInput>>>;
-  subjectiveGoals?: InputMaybe<Array<InputMaybe<AgentSubjectiveGoalInput>>>;
+  doctorsNote?: InputMaybe<Scalars['String']['input']>;
+  objectiveAssessment?: InputMaybe<AgentFirstObjectiveAssessmentInput>;
+  patientGoals?: InputMaybe<AgentFirstPatientGoalsInput>;
+  provisionalDiagnosis?: InputMaybe<AgentFirstProvisionalDiagnosisInput>;
+  recommendations?: InputMaybe<Array<InputMaybe<AgentFirstRecommendationInput>>>;
+  subjectiveAssessment?: InputMaybe<AgentFirstSubjectiveAssessmentInput>;
 };
 
-/** Measurable objective goals */
-export type AgentObjectiveGoal = {
-  __typename?: 'AgentObjectiveGoal';
-  goalCategory?: Maybe<Scalars['String']['output']>;
-  goalName?: Maybe<Scalars['String']['output']>;
-  targetDate?: Maybe<Scalars['String']['output']>;
+/** Objective tests, each with unit, value, left and right results and data type */
+export type AgentFirstObjectiveAssessment = {
+  __typename?: 'AgentFirstObjectiveAssessment';
+  tests?: Maybe<Array<Maybe<AgentFirstObjectiveTest>>>;
+};
+
+export type AgentFirstObjectiveAssessmentInput = {
+  tests?: InputMaybe<Array<InputMaybe<AgentFirstObjectiveTestInput>>>;
+};
+
+export type AgentFirstObjectiveTest = {
+  __typename?: 'AgentFirstObjectiveTest';
+  comments?: Maybe<Scalars['String']['output']>;
+  dataType?: Maybe<Scalars['String']['output']>;
+  left?: Maybe<Scalars['String']['output']>;
+  leftPositiveNegative?: Maybe<PositiveNegativeValue>;
+  objectId?: Maybe<Scalars['ObjectID']['output']>;
+  positiveNegative?: Maybe<PositiveNegativeValue>;
+  right?: Maybe<Scalars['String']['output']>;
+  rightPositiveNegative?: Maybe<PositiveNegativeValue>;
+  testName?: Maybe<Scalars['String']['output']>;
   unitName?: Maybe<Scalars['String']['output']>;
   value?: Maybe<Scalars['String']['output']>;
 };
 
-export type AgentObjectiveGoalInput = {
-  goalCategory?: InputMaybe<Scalars['String']['input']>;
-  goalName?: InputMaybe<Scalars['String']['input']>;
-  targetDate?: InputMaybe<Scalars['String']['input']>;
+export type AgentFirstObjectiveTestInput = {
+  comments?: InputMaybe<Scalars['String']['input']>;
+  dataType?: InputMaybe<Scalars['String']['input']>;
+  left?: InputMaybe<Scalars['String']['input']>;
+  leftPositiveNegative?: InputMaybe<PositiveNegativeValue>;
+  objectId?: InputMaybe<Scalars['ObjectID']['input']>;
+  positiveNegative?: InputMaybe<PositiveNegativeValue>;
+  right?: InputMaybe<Scalars['String']['input']>;
+  rightPositiveNegative?: InputMaybe<PositiveNegativeValue>;
+  testName?: InputMaybe<Scalars['String']['input']>;
   unitName?: InputMaybe<Scalars['String']['input']>;
   value?: InputMaybe<Scalars['String']['input']>;
 };
 
-/** Advice given to patient */
-export type AgentPatientAdvice = {
-  __typename?: 'AgentPatientAdvice';
-  adviceDetails?: Maybe<Scalars['String']['output']>;
+export type AgentFirstPatientGoal = {
+  __typename?: 'AgentFirstPatientGoal';
+  goal?: Maybe<Scalars['String']['output']>;
+  targetDate?: Maybe<Scalars['String']['output']>;
 };
 
-export type AgentPatientAdviceInput = {
-  adviceDetails?: InputMaybe<Scalars['String']['input']>;
+export type AgentFirstPatientGoalInput = {
+  goal?: InputMaybe<Scalars['String']['input']>;
+  targetDate?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** Short-term and long-term patient goals */
+export type AgentFirstPatientGoals = {
+  __typename?: 'AgentFirstPatientGoals';
+  longTermGoals?: Maybe<Array<Maybe<AgentFirstPatientGoal>>>;
+  shortTermGoals?: Maybe<Array<Maybe<AgentFirstPatientGoal>>>;
+};
+
+export type AgentFirstPatientGoalsInput = {
+  longTermGoals?: InputMaybe<Array<InputMaybe<AgentFirstPatientGoalInput>>>;
+  shortTermGoals?: InputMaybe<Array<InputMaybe<AgentFirstPatientGoalInput>>>;
+};
+
+export type AgentFirstProvisionalDiagnosis = {
+  __typename?: 'AgentFirstProvisionalDiagnosis';
+  diagnosis?: Maybe<Scalars['String']['output']>;
+};
+
+export type AgentFirstProvisionalDiagnosisInput = {
+  diagnosis?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** Therapy recommendations */
+export type AgentFirstRecommendation = {
+  __typename?: 'AgentFirstRecommendation';
+  /** DAILY, WEEKLY, MONTHLY or ONE_TIME. Older reports hold a number of sessions per week. */
+  frequency?: Maybe<Scalars['String']['output']>;
+  sessionCount?: Maybe<Scalars['Int']['output']>;
+  sessionType?: Maybe<Scalars['String']['output']>;
+};
+
+export type AgentFirstRecommendationInput = {
+  /** DAILY, WEEKLY, MONTHLY or ONE_TIME. Older reports hold a number of sessions per week. */
+  frequency?: InputMaybe<Scalars['String']['input']>;
+  sessionCount?: InputMaybe<Scalars['Int']['input']>;
+  sessionType?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** Qualitative subjective assessment text */
+export type AgentFirstSubjectiveAssessment = {
+  __typename?: 'AgentFirstSubjectiveAssessment';
+  assessment?: Maybe<Scalars['String']['output']>;
+};
+
+export type AgentFirstSubjectiveAssessmentInput = {
+  assessment?: InputMaybe<Scalars['String']['input']>;
+};
+
+/** A signed token that lets the signed-in clinician open the Clinician Agent for one patient and appointment. */
+export type AgentHandoff = {
+  __typename?: 'AgentHandoff';
+  expiresAt: Scalars['Timestamp']['output'];
+  token: Scalars['String']['output'];
 };
 
 /** Physiotherapy Entry for Agent Reports */
@@ -392,18 +524,6 @@ export type AgentRpe = {
   __typename?: 'AgentRPE';
   record?: Maybe<Scalars['ObjectID']['output']>;
   value?: Maybe<Scalars['Int']['output']>;
-};
-
-/** Therapy recommendations */
-export type AgentRecommendationEntry = {
-  __typename?: 'AgentRecommendationEntry';
-  sessionFrequency?: Maybe<Scalars['String']['output']>;
-  sessionType?: Maybe<Scalars['String']['output']>;
-};
-
-export type AgentRecommendationEntryInput = {
-  sessionFrequency?: InputMaybe<Scalars['String']['input']>;
-  sessionType?: InputMaybe<Scalars['String']['input']>;
 };
 
 /** Main Agent Report Type */
@@ -459,30 +579,6 @@ export type AgentSubjective = {
   record?: Maybe<Scalars['ObjectID']['output']>;
 };
 
-/** Results of subjective assessments */
-export type AgentSubjectiveAssessment = {
-  __typename?: 'AgentSubjectiveAssessment';
-  conclusion?: Maybe<Scalars['String']['output']>;
-  testName?: Maybe<Scalars['String']['output']>;
-};
-
-export type AgentSubjectiveAssessmentInput = {
-  conclusion?: InputMaybe<Scalars['String']['input']>;
-  testName?: InputMaybe<Scalars['String']['input']>;
-};
-
-/** Goals reported by patient */
-export type AgentSubjectiveGoal = {
-  __typename?: 'AgentSubjectiveGoal';
-  goalDetails?: Maybe<Scalars['String']['output']>;
-  targetDate?: Maybe<Scalars['String']['output']>;
-};
-
-export type AgentSubjectiveGoalInput = {
-  goalDetails?: InputMaybe<Scalars['String']['input']>;
-  targetDate?: InputMaybe<Scalars['String']['input']>;
-};
-
 export type AgentSubjectiveInput = {
   assessment?: InputMaybe<Scalars['String']['input']>;
   record?: InputMaybe<Scalars['ObjectID']['input']>;
@@ -512,6 +608,8 @@ export type AiPatientCardInput = {
 
 export type AlertItem = {
   __typename?: 'AlertItem';
+  /** Consultant designation(s) this alert is about (e.g. Physiotherapist, SNC_Coach). Empty when not tied to sessions. */
+  designations: Array<Scalars['String']['output']>;
   metadata?: Maybe<Scalars['JSON']['output']>;
   priority: Scalars['Int']['output'];
   relatedTab?: Maybe<Scalars['String']['output']>;
@@ -564,6 +662,18 @@ export type AppVersionInfo = {
   updateUrl: Scalars['String']['output'];
 };
 
+export type ApplyCouponInput = {
+  anonymousId?: InputMaybe<Scalars['String']['input']>;
+  appointmentId: Scalars['ObjectID']['input'];
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  code: Scalars['String']['input'];
+  /** Price of the eligible line, in paise — used to compute the quote. */
+  invoiceAmountPaise?: InputMaybe<Scalars['Float']['input']>;
+  patientId: Scalars['ObjectID']['input'];
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
+  sessionId?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type ApplyPatientControlInput = {
   /** Optional epoch ms. Omit or null for a permanent control. */
   expiresAt?: InputMaybe<Scalars['Timestamp']['input']>;
@@ -580,6 +690,7 @@ export type Appointment = DataRow & {
   _id: Scalars['ObjectID']['output'];
   appointmentEndTime?: Maybe<Scalars['DateTime']['output']>;
   appointmentStartTime?: Maybe<Scalars['DateTime']['output']>;
+  bookedBy?: Maybe<User>;
   bookingMeta?: Maybe<BookingMeta>;
   cancellationDetails?: Maybe<CancellationDetails>;
   cancellationNote?: Maybe<Scalars['String']['output']>;
@@ -599,6 +710,7 @@ export type Appointment = DataRow & {
   meetingLink?: Maybe<Scalars['String']['output']>;
   notes?: Maybe<Scalars['String']['output']>;
   patient: User;
+  promotion?: Maybe<AppointmentPromotion>;
   report?: Maybe<Report>;
   rescheduledFrom?: Maybe<Array<Appointment>>;
   rescheduledTo?: Maybe<Appointment>;
@@ -655,6 +767,25 @@ export enum AppointmentMedium {
   Online = 'ONLINE'
 }
 
+export type AppointmentPromotion = {
+  __typename?: 'AppointmentPromotion';
+  applicationId?: Maybe<Scalars['ObjectID']['output']>;
+  benefitSummary?: Maybe<Scalars['String']['output']>;
+  campaignId?: Maybe<Scalars['ObjectID']['output']>;
+  campaignVersion?: Maybe<Scalars['Int']['output']>;
+  code?: Maybe<Scalars['String']['output']>;
+  discountPaise?: Maybe<Scalars['Int']['output']>;
+};
+
+export type AppointmentPromotionInput = {
+  applicationId?: InputMaybe<Scalars['ObjectID']['input']>;
+  benefitSummary?: InputMaybe<Scalars['String']['input']>;
+  campaignId?: InputMaybe<Scalars['ObjectID']['input']>;
+  campaignVersion?: InputMaybe<Scalars['Int']['input']>;
+  code: Scalars['String']['input'];
+  discountPaise?: InputMaybe<Scalars['Int']['input']>;
+};
+
 export enum AppointmentStatus {
   Booked = 'BOOKED',
   CancellationFeePaid = 'CANCELLATION_FEE_PAID',
@@ -673,10 +804,26 @@ export enum AppointmentVisitType {
   FollowUp = 'FOLLOW_UP'
 }
 
+export type ApproveReconciliationMatchInput = {
+  /** An EXISTING_PAYMENT or SPLIT suggestion on the case. Omit and pass paymentIds for a manual pick. */
+  candidateId?: InputMaybe<Scalars['String']['input']>;
+  caseId: Scalars['ObjectID']['input'];
+  /** The case revision the reviewer saw — a changed case is rejected as a conflict. */
+  expectedRevision?: InputMaybe<Scalars['Int']['input']>;
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  paymentIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  reason: Scalars['String']['input'];
+};
+
 export enum AssessmentGoalType {
   Objective = 'OBJECTIVE',
   Subjective = 'SUBJECTIVE'
 }
+
+export type AssignCouponCodeInput = {
+  couponCodeId: Scalars['ObjectID']['input'];
+  patientId: Scalars['ObjectID']['input'];
+};
 
 export type AssignPermissionInput = {
   permissions: Array<PermissionInput>;
@@ -697,6 +844,8 @@ export type AssociatedPatientWithBalance = {
   amount: Scalars['Float']['output'];
   currentBalance: Scalars['Float']['output'];
   patient: User;
+  /** Remaining sessions for this associated patient. */
+  sessionBalance?: Maybe<Scalars['Int']['output']>;
 };
 
 export type AssociatedPatients = {
@@ -708,6 +857,18 @@ export type AssociatedPatients = {
 export type AssociatedPatientsInput = {
   amount: Scalars['Float']['input'];
   patient: Scalars['ObjectID']['input'];
+};
+
+export type AttachReconciliationCaptureInput = {
+  candidateId?: InputMaybe<Scalars['String']['input']>;
+  caseId: Scalars['ObjectID']['input'];
+  /** The patient's credits that cover a shortfall (token never applied, etc.), drawn from in order. */
+  creditIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  expectedRevision?: InputMaybe<Scalars['Int']['input']>;
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  /** Any unpaid invoice — e.g. one just created from this capture. */
+  invoiceId?: InputMaybe<Scalars['ObjectID']['input']>;
+  reason: Scalars['String']['input'];
 };
 
 export enum AuditCategory {
@@ -918,6 +1079,33 @@ export enum AvailabilityStatus {
   Unavailable = 'UNAVAILABLE'
 }
 
+export type AvailableCoupon = {
+  __typename?: 'AvailableCoupon';
+  _id: Scalars['ObjectID']['output'];
+  /** What the code gives, in one patient-facing sentence. */
+  benefitSummary?: Maybe<Scalars['String']['output']>;
+  campaign: Campaign;
+  /** Centres the offer is limited to; empty = every centre. */
+  centerNames: Array<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  /** Who the offer is for, e.g. "For your first visit". */
+  eligibilityText?: Maybe<Scalars['String']['output']>;
+  /** Services the offer is limited to; empty = any service. */
+  serviceNames: Array<Scalars['String']['output']>;
+  /** When the code can first / last be used (code dates, else campaign dates). */
+  validFrom?: Maybe<Scalars['DateTime']['output']>;
+  validUntil?: Maybe<Scalars['DateTime']['output']>;
+};
+
+/** One page of the signed-in patient's coupons. */
+export type AvailableCouponsPage = {
+  __typename?: 'AvailableCouponsPage';
+  hasMore: Scalars['Boolean']['output'];
+  items: Array<AvailableCoupon>;
+  /** Pass as `after` to get the next page. */
+  nextCursor?: Maybe<Scalars['String']['output']>;
+};
+
 export type BaseAdvance = {
   _id: Scalars['ObjectID']['output'];
   center: Center;
@@ -954,6 +1142,17 @@ export type BaseEvent = {
   version: Scalars['Int']['output'];
 };
 
+export enum BenefitMechanism {
+  AttributionOnly = 'ATTRIBUTION_ONLY',
+  BonusSessions = 'BONUS_SESSIONS',
+  BuyXGetY = 'BUY_X_GET_Y',
+  DualSidedReferral = 'DUAL_SIDED_REFERRAL',
+  FixedPromotionalPrice = 'FIXED_PROMOTIONAL_PRICE',
+  FlatDiscount = 'FLAT_DISCOUNT',
+  FutureCredit = 'FUTURE_CREDIT',
+  PercentageDiscount = 'PERCENTAGE_DISCOUNT'
+}
+
 export enum BookedByRole {
   Patient = 'PATIENT',
   Receptionist = 'RECEPTIONIST'
@@ -961,8 +1160,10 @@ export enum BookedByRole {
 
 export type BookingMeta = {
   __typename?: 'BookingMeta';
-  bookedByRole: BookedByRole;
-  bookedByUserId: Scalars['ObjectID']['output'];
+  bookedByRole?: Maybe<BookedByRole>;
+  bookedByUser?: Maybe<User>;
+  bookedByUserId?: Maybe<Scalars['ObjectID']['output']>;
+  bookingDate?: Maybe<Scalars['Timestamp']['output']>;
   bookingUrl?: Maybe<Scalars['String']['output']>;
   campaign?: Maybe<CampaignData>;
   marketplaceName?: Maybe<Scalars['String']['output']>;
@@ -993,10 +1194,74 @@ export enum CalculationType {
   Sum = 'SUM'
 }
 
+/**
+ * One campaign -> exactly one benefit mechanism; many codes.
+ * `benefit` shape depends on `mechanism` (see docs/coupon-campaign-architecture.md).
+ */
+export type Campaign = {
+  __typename?: 'Campaign';
+  _id: Scalars['ObjectID']['output'];
+  benefit: Scalars['JSON']['output'];
+  benefitHistory?: Maybe<Array<CampaignBenefitVersion>>;
+  centers?: Maybe<Array<Scalars['ObjectID']['output']>>;
+  communication?: Maybe<CampaignCommunication>;
+  createdAt: Scalars['DateTime']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  distribution: CampaignDistribution;
+  eligibility: CampaignEligibility;
+  endDate?: Maybe<Scalars['DateTime']['output']>;
+  excludedServices?: Maybe<Array<Scalars['ObjectID']['output']>>;
+  isActive: Scalars['Boolean']['output'];
+  /** The organization's app Refer-a-Friend program. Patient referral codes are auto-issued only from this campaign. */
+  isDefaultReferral: Scalars['Boolean']['output'];
+  limits?: Maybe<CampaignLimits>;
+  mechanism: BenefitMechanism;
+  name: Scalars['String']['output'];
+  notes?: Maybe<Scalars['String']['output']>;
+  objective: CampaignObjective;
+  organization: Scalars['ObjectID']['output'];
+  partnerNotes?: Maybe<Scalars['String']['output']>;
+  pausedAt?: Maybe<Scalars['DateTime']['output']>;
+  pausedBy?: Maybe<Scalars['ObjectID']['output']>;
+  publishedAt?: Maybe<Scalars['DateTime']['output']>;
+  publishedBy?: Maybe<Scalars['ObjectID']['output']>;
+  seqNo: Scalars['String']['output'];
+  services?: Maybe<Array<Scalars['ObjectID']['output']>>;
+  slug?: Maybe<Scalars['String']['output']>;
+  stackingAllowed: Scalars['Boolean']['output'];
+  startDate?: Maybe<Scalars['DateTime']['output']>;
+  status: CampaignStatus;
+  termsAndConditions?: Maybe<Scalars['String']['output']>;
+  termsVersion: Scalars['Int']['output'];
+  updatedAt: Scalars['DateTime']['output'];
+  version?: Maybe<Scalars['Int']['output']>;
+};
+
+export type CampaignBenefitVersion = {
+  __typename?: 'CampaignBenefitVersion';
+  benefit: Scalars['JSON']['output'];
+  mechanism: BenefitMechanism;
+  replacedAt: Scalars['DateTime']['output'];
+  version: Scalars['Int']['output'];
+};
+
+export type CampaignCommunication = {
+  __typename?: 'CampaignCommunication';
+  postApplicationMessage?: Maybe<Scalars['String']['output']>;
+  preApplicationMessage?: Maybe<Scalars['String']['output']>;
+};
+
+export type CampaignCommunicationInput = {
+  postApplicationMessage?: InputMaybe<Scalars['String']['input']>;
+  preApplicationMessage?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type CampaignData = {
   __typename?: 'CampaignData';
   assetId?: Maybe<Scalars['String']['output']>;
   placement?: Maybe<Scalars['String']['output']>;
+  /** Marketing source from before this website booking, when one existed */
+  prevUtmSource?: Maybe<Scalars['String']['output']>;
   utmAdgroup?: Maybe<Scalars['String']['output']>;
   utmCampaign?: Maybe<Scalars['String']['output']>;
   utmContent?: Maybe<Scalars['String']['output']>;
@@ -1005,9 +1270,88 @@ export type CampaignData = {
   utmMatchtype?: Maybe<Scalars['String']['output']>;
   utmMedium?: Maybe<Scalars['String']['output']>;
   utmNetwork?: Maybe<Scalars['String']['output']>;
+  /** Last Stance page before this booking, e.g. "/" or "/services". */
+  utmReferer?: Maybe<Scalars['String']['output']>;
   utmSource?: Maybe<Scalars['String']['output']>;
   utmTerm?: Maybe<Scalars['String']['output']>;
 };
+
+export type CampaignDistribution = {
+  __typename?: 'CampaignDistribution';
+  autoGenerateOnRegistration?: Maybe<Scalars['Boolean']['output']>;
+  codeModes: Array<CodeMode>;
+  codePrefix?: Maybe<Scalars['String']['output']>;
+};
+
+export type CampaignDistributionInput = {
+  autoGenerateOnRegistration?: InputMaybe<Scalars['Boolean']['input']>;
+  codeModes: Array<CodeMode>;
+  codePrefix?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type CampaignEligibility = {
+  __typename?: 'CampaignEligibility';
+  cohortId?: Maybe<Scalars['String']['output']>;
+  patientIds?: Maybe<Array<Scalars['ObjectID']['output']>>;
+  rule: EligibilityRule;
+};
+
+export type CampaignEligibilityInput = {
+  cohortId?: InputMaybe<Scalars['String']['input']>;
+  patientIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  rule: EligibilityRule;
+};
+
+export type CampaignFilterInput = {
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  mechanism?: InputMaybe<BenefitMechanism>;
+  objective?: InputMaybe<CampaignObjective>;
+  search?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<CampaignStatus>;
+};
+
+export type CampaignLimits = {
+  __typename?: 'CampaignLimits';
+  budgetCapPaise?: Maybe<Scalars['Float']['output']>;
+  currentCommittedBudgetPaise: Scalars['Float']['output'];
+  currentRedemptionsCount: Scalars['Int']['output'];
+  currentReservedCount: Scalars['Int']['output'];
+  maxRedemptionsPerCode?: Maybe<Scalars['Int']['output']>;
+  maxRedemptionsPerPatient?: Maybe<Scalars['Int']['output']>;
+  maxRedemptionsTotal?: Maybe<Scalars['Int']['output']>;
+  maxUniquePatients?: Maybe<Scalars['Int']['output']>;
+  reservationTtlMinutes: Scalars['Int']['output'];
+  uniquePatientCount?: Maybe<Scalars['Int']['output']>;
+};
+
+export type CampaignLimitsInput = {
+  budgetCapPaise?: InputMaybe<Scalars['Float']['input']>;
+  maxRedemptionsPerCode?: InputMaybe<Scalars['Int']['input']>;
+  maxRedemptionsPerPatient?: InputMaybe<Scalars['Int']['input']>;
+  maxRedemptionsTotal?: InputMaybe<Scalars['Int']['input']>;
+  maxUniquePatients?: InputMaybe<Scalars['Int']['input']>;
+  reservationTtlMinutes?: InputMaybe<Scalars['Int']['input']>;
+};
+
+export enum CampaignObjective {
+  Corporate = 'CORPORATE',
+  CustomerReferral = 'CUSTOMER_REFERRAL',
+  DoctorReferral = 'DOCTOR_REFERRAL',
+  Influencer = 'INFLUENCER',
+  Other = 'OTHER',
+  Retention = 'RETENTION',
+  RunClub = 'RUN_CLUB',
+  Seasonal = 'SEASONAL'
+}
+
+export enum CampaignStatus {
+  Archived = 'ARCHIVED',
+  Draft = 'DRAFT',
+  Expired = 'EXPIRED',
+  Paused = 'PAUSED',
+  Published = 'PUBLISHED',
+  Scheduled = 'SCHEDULED'
+}
 
 export type CancellationDetails = {
   __typename?: 'CancellationDetails';
@@ -1072,12 +1416,19 @@ export type Center = DataRow & {
   address: Address;
   createdAt: Scalars['Timestamp']['output'];
   email?: Maybe<Scalars['String']['output']>;
+  googleReviewLink?: Maybe<Scalars['URL']['output']>;
   isActive: Scalars['Boolean']['output'];
   isOnline: Scalars['Boolean']['output'];
   location: Scalars['URL']['output'];
   name: Scalars['String']['output'];
   organization: Organization;
   phone: Scalars['String']['output'];
+  /** Device serial (DSN) — combined with posDeviceOs for Ezetap push id. NOT the TID. */
+  posDeviceId?: Maybe<Scalars['String']['output']>;
+  /** Terminal OS — Razorpay POS Bridge needs the correct |ezetap_<os> suffix. */
+  posDeviceOs?: Maybe<PosDeviceOs>;
+  /** Razorpay/Ezetap terminal ID (TID) — reference only, not used for routing a charge. */
+  posTerminalId?: Maybe<Scalars['String']['output']>;
   seqNo: Scalars['String']['output'];
   updatedAt: Scalars['Timestamp']['output'];
   version: Scalars['Int']['output'];
@@ -1117,6 +1468,25 @@ export type ClinicalRecordInput = {
   clientHistory?: InputMaybe<Scalars['String']['input']>;
   nprs?: InputMaybe<Scalars['Int']['input']>;
 };
+
+export enum CodeMode {
+  PublicShareable = 'PUBLIC_SHAREABLE',
+  RecipientBound = 'RECIPIENT_BOUND',
+  ReferrerOwnedShareable = 'REFERRER_OWNED_SHAREABLE'
+}
+
+export enum CodeSource {
+  AutoIssue = 'AUTO_ISSUE',
+  Bulk = 'BULK',
+  Csv = 'CSV',
+  Manual = 'MANUAL'
+}
+
+/** ACTIVE/INACTIVE only — never the usage lifecycle. */
+export enum CodeStatus {
+  Active = 'ACTIVE',
+  Inactive = 'INACTIVE'
+}
 
 export type ConsentOtpChallenge = {
   __typename?: 'ConsentOTPChallenge';
@@ -1180,6 +1550,23 @@ export type ConsultantFilterInput = {
 };
 
 /**
+ * One stint with a consultant: from their first paid appointment until another
+ * consultant of the same designation took over (to = null while still current).
+ */
+export type ConsultantHistoryEntry = {
+  __typename?: 'ConsultantHistoryEntry';
+  consultant?: Maybe<User>;
+  /** Physiotherapist or SNC_Coach */
+  designation: Scalars['String']['output'];
+  /** Start time of the first paid appointment in this stint */
+  from: Scalars['Timestamp']['output'];
+  lastAppointment?: Maybe<Scalars['ObjectID']['output']>;
+  lastAppointmentAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** When the next consultant's stint started; null = current */
+  to?: Maybe<Scalars['Timestamp']['output']>;
+};
+
+/**
  * Union of optional structured params carried by a control entry.
  * Only BLOCK_DATE_RANGE and BLOCK_TIME_SLOTS use params; all others are parameterless.
  */
@@ -1223,6 +1610,117 @@ export enum ControlType {
   BlockWhatsapp = 'BLOCK_WHATSAPP',
   Suspend = 'SUSPEND'
 }
+
+export type CouponCode = {
+  __typename?: 'CouponCode';
+  _id: Scalars['ObjectID']['output'];
+  batchId?: Maybe<Scalars['String']['output']>;
+  campaign: Scalars['ObjectID']['output'];
+  campaignVersion: Scalars['Int']['output'];
+  code: Scalars['String']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  isActive: Scalars['Boolean']['output'];
+  maxUses?: Maybe<Scalars['Int']['output']>;
+  mode: CodeMode;
+  organization: Scalars['ObjectID']['output'];
+  /** External user (doctor) who owns this referral code — set instead of ownerPatient. */
+  ownerExternalUser?: Maybe<Scalars['ObjectID']['output']>;
+  ownerExternalUserDetails?: Maybe<User>;
+  ownerPatient?: Maybe<Scalars['ObjectID']['output']>;
+  ownerPatientDetails?: Maybe<User>;
+  recipientPatient?: Maybe<Scalars['ObjectID']['output']>;
+  recipientPatientDetails?: Maybe<User>;
+  redemptionCount: Scalars['Int']['output'];
+  /** Applied to a booking and not yet paid. Counts toward maxUses. */
+  reservedCount: Scalars['Int']['output'];
+  source: CodeSource;
+  status: CodeStatus;
+  updatedAt: Scalars['DateTime']['output'];
+  version?: Maybe<Scalars['Int']['output']>;
+};
+
+export type CouponCodeFilterInput = {
+  mode?: InputMaybe<CodeMode>;
+  search?: InputMaybe<Scalars['String']['input']>;
+  status?: InputMaybe<CodeStatus>;
+};
+
+export type CouponCommunication = {
+  __typename?: 'CouponCommunication';
+  actualDiscount?: Maybe<Scalars['Int']['output']>;
+  postApplicationMessage?: Maybe<Scalars['String']['output']>;
+  preApplicationMessage?: Maybe<Scalars['String']['output']>;
+};
+
+export type CouponQuote = {
+  __typename?: 'CouponQuote';
+  /** Exact value or quantity the patient receives, for the "applied" message. */
+  benefitSummary?: Maybe<Scalars['String']['output']>;
+  discountPaise: Scalars['Float']['output'];
+  mechanism: BenefitMechanism;
+  netPaise?: Maybe<Scalars['Float']['output']>;
+  originalPaise?: Maybe<Scalars['Float']['output']>;
+};
+
+export type CouponReservationResult = {
+  __typename?: 'CouponReservationResult';
+  /** What the patient receives — state this in the "coupon applied" message. */
+  benefitSummary?: Maybe<Scalars['String']['output']>;
+  message?: Maybe<Scalars['String']['output']>;
+  ok: Scalars['Boolean']['output'];
+  rejectReason?: Maybe<RejectReason>;
+  usage?: Maybe<CouponUsage>;
+};
+
+/**
+ * One patient's journey with one code — capture, hold, redeem, reward — as a
+ * single append-only record. First declared here (M3) because this is the
+ * first submodule that exposes it over the API; M4/M5/M6 reuse this type.
+ */
+export type CouponUsage = {
+  __typename?: 'CouponUsage';
+  _id: Scalars['ObjectID']['output'];
+  appointment?: Maybe<Scalars['ObjectID']['output']>;
+  campaign: Scalars['ObjectID']['output'];
+  center?: Maybe<Scalars['ObjectID']['output']>;
+  code: Scalars['String']['output'];
+  committedAt?: Maybe<Scalars['DateTime']['output']>;
+  couponCode: Scalars['ObjectID']['output'];
+  createdAt: Scalars['DateTime']['output'];
+  expiresAt?: Maybe<Scalars['DateTime']['output']>;
+  invoice?: Maybe<Scalars['ObjectID']['output']>;
+  patient?: Maybe<Scalars['ObjectID']['output']>;
+  quote?: Maybe<CouponUsageQuote>;
+  rejectReason?: Maybe<RejectReason>;
+  releasedAt?: Maybe<Scalars['DateTime']['output']>;
+  reservedAt?: Maybe<Scalars['DateTime']['output']>;
+  reversedAt?: Maybe<Scalars['DateTime']['output']>;
+  service?: Maybe<Scalars['ObjectID']['output']>;
+  status: UsageStatus;
+  updatedAt: Scalars['DateTime']['output'];
+};
+
+export type CouponUsageQuote = {
+  __typename?: 'CouponUsageQuote';
+  /** Exact value or quantity the patient receives, e.g. "₹500 future credit…". */
+  benefitSummary?: Maybe<Scalars['String']['output']>;
+  discountPaise?: Maybe<Scalars['Float']['output']>;
+  netPaise?: Maybe<Scalars['Float']['output']>;
+  originalPaise?: Maybe<Scalars['Float']['output']>;
+  /** The ₹100 booking token — always this value, never discounted. */
+  tokenPaise: Scalars['Float']['output'];
+};
+
+export type CouponValidationResult = {
+  __typename?: 'CouponValidationResult';
+  campaign?: Maybe<Campaign>;
+  communication?: Maybe<CouponCommunication>;
+  couponCode?: Maybe<CouponCode>;
+  message?: Maybe<Scalars['String']['output']>;
+  quote?: Maybe<CouponQuote>;
+  rejectReason?: Maybe<RejectReason>;
+  valid: Scalars['Boolean']['output'];
+};
 
 export type CreateAdvanceInput = {
   center: Scalars['ObjectID']['input'];
@@ -1268,6 +1766,29 @@ export type CreateAdvancePaymentInput = {
   payments?: InputMaybe<Array<CreatePaymentInput>>;
 };
 
+export type CreateAdvancePaymentLinkInput = {
+  /**
+   * The full advance/package purchase, exactly as it would be sent to
+   * Mutation.createAdvance. Nothing is created yet — no Advance, Payment, or
+   * ledger entry — until the patient actually pays; this payload is stored
+   * and replayed through createAdvance for the first time once the link is paid.
+   */
+  advance: CreateAdvanceInput;
+  /** Have Razorpay email the link to the patient. Defaults to true. */
+  notifyByEmail?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Have Razorpay SMS the link to the patient. Defaults to false. */
+  notifyBySms?: InputMaybe<Scalars['Boolean']['input']>;
+  /**
+   * Optional preferred-timing slot for this package, exactly as it would be
+   * sent to Mutation.createPreferredTiming. Like `advance`, nothing is created
+   * until the link is paid — it is created alongside the Advance so an
+   * abandoned or retried link never leaves an orphaned slot behind.
+   */
+  preferredTiming?: InputMaybe<CreatePreferredTimingInput>;
+  /** Previous link this one retries, if the caller cancelled it first. */
+  retryOfPaymentLinkId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
+
 /** Agent Report Input Types and Mutations */
 export type CreateAgentReportInput = {
   appointment: Scalars['ObjectID']['input'];
@@ -1302,6 +1823,7 @@ export type CreateAppointmentInput = {
   meetingLink?: InputMaybe<Scalars['String']['input']>;
   notes?: InputMaybe<Scalars['String']['input']>;
   patient: Scalars['ObjectID']['input'];
+  promotion?: InputMaybe<AppointmentPromotionInput>;
   rescheduledFrom?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   status?: InputMaybe<AppointmentStatus>;
   treatment?: InputMaybe<Scalars['ObjectID']['input']>;
@@ -1339,12 +1861,38 @@ export type CreateAvailabilityEventInput = {
   startTime: Scalars['Time']['input'];
 };
 
+export type CreateCampaignInput = {
+  benefit: Scalars['JSON']['input'];
+  centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  communication?: InputMaybe<CampaignCommunicationInput>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  distribution: CampaignDistributionInput;
+  eligibility: CampaignEligibilityInput;
+  endDate?: InputMaybe<Scalars['DateTime']['input']>;
+  excludedServices?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  limits?: InputMaybe<CampaignLimitsInput>;
+  mechanism: BenefitMechanism;
+  name: Scalars['String']['input'];
+  notes?: InputMaybe<Scalars['String']['input']>;
+  objective: CampaignObjective;
+  organizationId: Scalars['ObjectID']['input'];
+  partnerNotes?: InputMaybe<Scalars['String']['input']>;
+  services?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  slug?: InputMaybe<Scalars['String']['input']>;
+  stackingAllowed?: InputMaybe<Scalars['Boolean']['input']>;
+  startDate?: InputMaybe<Scalars['DateTime']['input']>;
+  termsAndConditions?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type CreateCenterInput = {
   address: AddressInput;
   isOnline?: InputMaybe<Scalars['Boolean']['input']>;
   location: Scalars['URL']['input'];
   name: Scalars['String']['input'];
   phone: Scalars['String']['input'];
+  posDeviceId?: InputMaybe<Scalars['String']['input']>;
+  posDeviceOs?: InputMaybe<PosDeviceOs>;
+  posTerminalId?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type CreateConsultantInput = {
@@ -1400,12 +1948,14 @@ export type CreateExternalUserInput = {
   centers: Array<Scalars['ObjectID']['input']>;
   city?: InputMaybe<Scalars['String']['input']>;
   dob?: InputMaybe<Scalars['Timestamp']['input']>;
+  doctorId?: InputMaybe<Scalars['ObjectID']['input']>;
+  doctorName?: InputMaybe<Scalars['String']['input']>;
   email: Scalars['String']['input'];
   externalType: ExternalType;
   firstName: Scalars['String']['input'];
   gender?: InputMaybe<Gender>;
   internalNotes?: InputMaybe<Scalars['String']['input']>;
-  lastName: Scalars['String']['input'];
+  lastName?: InputMaybe<Scalars['String']['input']>;
   licenseNo?: InputMaybe<Scalars['String']['input']>;
   linkedPatients?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   organisationName?: InputMaybe<Scalars['String']['input']>;
@@ -1470,6 +2020,12 @@ export type CreateInvoiceInput = {
   notes?: InputMaybe<Scalars['String']['input']>;
   patient?: InputMaybe<Scalars['ObjectID']['input']>;
   payment?: InputMaybe<PaymentFieldInput>;
+  promotion?: InputMaybe<InvoicePromotionInput>;
+  /**
+   * Use one free session from a redeemed coupon (PromotionalSession.usageId)
+   * for the matching service line — that line is invoiced at zero.
+   */
+  promotionalSessionUsageId?: InputMaybe<Scalars['ObjectID']['input']>;
   staff?: InputMaybe<Scalars['ObjectID']['input']>;
   subheading?: InputMaybe<Scalars['String']['input']>;
   tokenAdvanceId?: InputMaybe<Scalars['ObjectID']['input']>;
@@ -1482,6 +2038,21 @@ export type CreateInvoiceItemInput = {
   item: Scalars['ObjectID']['input'];
   price: Scalars['Float']['input'];
   quantity: Scalars['Int']['input'];
+};
+
+export type CreateInvoicePaymentLinkInput = {
+  /**
+   * Amount to collect in rupees. Defaults to the invoice's outstanding balance,
+   * and may not exceed it.
+   */
+  amount?: InputMaybe<Scalars['Float']['input']>;
+  invoiceId: Scalars['ObjectID']['input'];
+  /** Have Razorpay email the link to the patient. Defaults to true. */
+  notifyByEmail?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Have Razorpay SMS the link to the patient. Defaults to false. */
+  notifyBySms?: InputMaybe<Scalars['Boolean']['input']>;
+  /** Previous link this one retries, if the caller cancelled it first. */
+  retryOfPaymentLinkId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export type CreateLedgerInput = {
@@ -1499,6 +2070,22 @@ export type CreateMessageTemplateInput = {
   name: Scalars['String']['input'];
   placeholders?: InputMaybe<Array<Scalars['String']['input']>>;
   type: MessageTemplateType;
+};
+
+export type CreateMultiBookingInput = {
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  consultantId?: InputMaybe<Scalars['ObjectID']['input']>;
+  medium?: InputMaybe<AppointmentMedium>;
+  patientId: Scalars['ObjectID']['input'];
+  preferredTimingDaysOfWeek?: InputMaybe<Array<Scalars['Int']['input']>>;
+  preferredTimingEndDate?: InputMaybe<Scalars['Timestamp']['input']>;
+  preferredTimingEndTime?: InputMaybe<Scalars['Int']['input']>;
+  preferredTimingId?: InputMaybe<Scalars['ObjectID']['input']>;
+  preferredTimingStartDate?: InputMaybe<Scalars['Timestamp']['input']>;
+  preferredTimingStartTime?: InputMaybe<Scalars['Int']['input']>;
+  saveAsPreferredTiming?: InputMaybe<Scalars['Boolean']['input']>;
+  selectedSlots: Array<MultiBookingSlotInput>;
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export type CreateOrderInput = {
@@ -1520,6 +2107,10 @@ export type CreateOrganizationInput = {
   gstNumber: Scalars['String']['input'];
   logo?: InputMaybe<Scalars['URL']['input']>;
   panNumber: Scalars['String']['input'];
+  posAppKey?: InputMaybe<Scalars['String']['input']>;
+  posEnvironment?: InputMaybe<PosEnvironment>;
+  posOrgCode?: InputMaybe<Scalars['String']['input']>;
+  posUsername?: InputMaybe<Scalars['String']['input']>;
   socialLinks: Array<Scalars['URL']['input']>;
 };
 
@@ -1582,8 +2173,10 @@ export type CreatePaymentInput = {
 export type CreatePreferredTimingInput = {
   /** Optional preferred center IDs */
   centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
-  /** Optional preferred consultant ID */
+  /** Optional preferred consultant ID (legacy single consultant support) */
   consultant?: InputMaybe<Scalars['ObjectID']['input']>;
+  /** Optional preferred consultant IDs (supports multiple consultant selection) */
+  consultants?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   /** Optional designation preference (e.g., "SNC", "Physio") */
   designation?: InputMaybe<Scalars['String']['input']>;
   /** End time in HHMM format (e.g., 900 for 9:00 AM) */
@@ -1616,10 +2209,14 @@ export type CreateRuleInput = {
   appliedAfterDate?: InputMaybe<Scalars['Timestamp']['input']>;
   conditions: Scalars['JSON']['input'];
   description: Scalars['String']['input'];
+  /** Last IST day this rule raises new alerts (inclusive). Alerts raised earlier stay until resolved. */
+  endDate?: InputMaybe<Scalars['Timestamp']['input']>;
   priority: Scalars['Int']['input'];
   relatedTab?: InputMaybe<Scalars['String']['input']>;
   ruleName: Scalars['String']['input'];
   severity: RuleSeverity;
+  /** First IST day this rule raises new alerts (inclusive). Null = no start limit. */
+  startDate?: InputMaybe<Scalars['Timestamp']['input']>;
 };
 
 export type CreateServiceInput = {
@@ -1702,7 +2299,9 @@ export enum CreditTarget {
 }
 
 export enum CreditType {
+  FirstAssessment = 'FIRST_ASSESSMENT',
   HappyHour = 'HAPPY_HOUR',
+  Promotion = 'PROMOTION',
   Referral = 'REFERRAL',
   Refund = 'REFUND'
 }
@@ -1711,6 +2310,16 @@ export type Criticality = {
   __typename?: 'Criticality';
   score?: Maybe<Scalars['Float']['output']>;
   status?: Maybe<Scalars['String']['output']>;
+};
+
+export type CsatRatingResult = {
+  __typename?: 'CsatRatingResult';
+  /** Average of all star-rating questions (1–5 scale) */
+  average: Scalars['Float']['output'];
+  /** Number of questions that had a numeric answer */
+  questionCount: Scalars['Int']['output'];
+  /** When the patient submitted the CSAT form */
+  receivedAt: Scalars['Timestamp']['output'];
 };
 
 export type CursorPaginationInfo = {
@@ -1799,8 +2408,14 @@ export type DeviceToken = {
   createdAt: Scalars['Timestamp']['output'];
   deviceId: Scalars['String']['output'];
   isActive: Scalars['Boolean']['output'];
+  /** Start of the current open app session; null when no session is open. */
+  loginTime?: Maybe<Scalars['Timestamp']['output']>;
   patient: User;
   platform: PushPlatform;
+  /** When the last completed app session ended. */
+  sessionEndedAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** Duration in milliseconds of the last completed app session. */
+  sessionTime?: Maybe<Scalars['Float']['output']>;
   token: Scalars['String']['output'];
   updatedAt: Scalars['Timestamp']['output'];
 };
@@ -1873,10 +2488,26 @@ export type DuplicateGoalSetInput = {
   sourceGoalSetId: Scalars['ObjectID']['input'];
 };
 
+export enum EligibilityRule {
+  All = 'ALL',
+  FirstCompletedVisit = 'FIRST_COMPLETED_VISIT',
+  FirstPaidAssessment = 'FIRST_PAID_ASSESSMENT',
+  HadPackageBefore = 'HAD_PACKAGE_BEFORE',
+  ImportedCohort = 'IMPORTED_COHORT',
+  LapsedPatient = 'LAPSED_PATIENT',
+  SelectedPatientIds = 'SELECTED_PATIENT_IDS'
+}
+
 export type EmailResponse = {
   __typename?: 'EmailResponse';
   message: Scalars['String']['output'];
   success: Scalars['Boolean']['output'];
+};
+
+export type EndAppSessionInput = {
+  deviceId: Scalars['String']['input'];
+  /** Optional client-supplied end time (ISO / epoch ms) for offline flush. */
+  endedAt?: InputMaybe<Scalars['Timestamp']['input']>;
 };
 
 export type Event = AppointmentEvent | AvailabilityEvent;
@@ -1885,10 +2516,12 @@ export type Event = AppointmentEvent | AvailabilityEvent;
 export type EventFilter = {
   appointmentFilter?: InputMaybe<AppointmentFilter>;
   attendees?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  center?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   endDate?: InputMaybe<Scalars['Timestamp']['input']>;
   eventType?: InputMaybe<EventType>;
   host?: InputMaybe<Scalars['ObjectID']['input']>;
   hostType?: InputMaybe<EventHostType>;
+  recurrenceActiveOnDate?: InputMaybe<Scalars['Timestamp']['input']>;
   startDate?: InputMaybe<Scalars['Timestamp']['input']>;
 };
 
@@ -2016,6 +2649,22 @@ export type ExportValdDataAsPdfResponse = {
   pdfUrl: Scalars['String']['output'];
 };
 
+export type ExtendPackageValidityItemInput = {
+  advanceId: Scalars['ObjectID']['input'];
+  newValidTill: Scalars['Timestamp']['input'];
+  /** Free-text note stored on the audit log entry — why this was extended. */
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type ExtendPackageValidityResult = {
+  __typename?: 'ExtendPackageValidityResult';
+  advanceId: Scalars['ObjectID']['output'];
+  error?: Maybe<Scalars['String']['output']>;
+  newValidTill?: Maybe<Scalars['Timestamp']['output']>;
+  previousValidTill?: Maybe<Scalars['Timestamp']['output']>;
+  success: Scalars['Boolean']['output'];
+};
+
 /**
  * External user profile (Phase 1).
  * An External user is created by an Admin and represents an outside
@@ -2027,6 +2676,8 @@ export type External = {
   centers: Array<Center>;
   city?: Maybe<Scalars['String']['output']>;
   dob?: Maybe<Scalars['Timestamp']['output']>;
+  doctorId?: Maybe<Scalars['ObjectID']['output']>;
+  doctorName?: Maybe<Scalars['String']['output']>;
   externalType: ExternalType;
   firstName: Scalars['String']['output'];
   gender?: Maybe<Gender>;
@@ -2045,8 +2696,15 @@ export type External = {
 
 /** Sub-category for EXTERNAL users. More types added in Phase 2. */
 export enum ExternalType {
+  Academics = 'ACADEMICS',
+  Consultant = 'CONSULTANT',
+  Corporate = 'CORPORATE',
+  Doctor = 'DOCTOR',
   GymTrainer = 'GYM_TRAINER',
-  ReferringDoctorGp = 'REFERRING_DOCTOR_GP'
+  Influencer = 'INFLUENCER',
+  Partnership = 'PARTNERSHIP',
+  ReferringDoctorGp = 'REFERRING_DOCTOR_GP',
+  RunClub = 'RUN_CLUB'
 }
 
 export type File = DataRow & {
@@ -2113,10 +2771,46 @@ export enum FormType {
   ReferralFormSnc = 'REFERRAL_FORM_SNC'
 }
 
+export type GrocInput = {
+  value?: InputMaybe<GrocRating>;
+};
+
+/**
+ * Global Rating of Change — approved 7-point scale (Session-Feedback-TwoColumn
+ * mockup). Conceptually +3 (very much improved) to -3 (very much worse).
+ */
+export enum GrocRating {
+  MuchImproved = 'MUCH_IMPROVED',
+  MuchWorse = 'MUCH_WORSE',
+  NoChange = 'NO_CHANGE',
+  SlightlyImproved = 'SLIGHTLY_IMPROVED',
+  SlightlyWorse = 'SLIGHTLY_WORSE',
+  VeryMuchImproved = 'VERY_MUCH_IMPROVED',
+  VeryMuchWorse = 'VERY_MUCH_WORSE'
+}
+
+export type GrocRecord = {
+  __typename?: 'GROCRecord';
+  value?: Maybe<GrocRating>;
+};
+
 export enum Gender {
   Female = 'FEMALE',
   Male = 'MALE'
 }
+
+export type GenerateCouponCodesInput = {
+  campaignId: Scalars['ObjectID']['input'];
+  count?: InputMaybe<Scalars['Int']['input']>;
+  customCode?: InputMaybe<Scalars['String']['input']>;
+  maxUses?: InputMaybe<Scalars['Int']['input']>;
+  mode: CodeMode;
+  /** Owner for referrer-owned codes when the referrer is an external user (doctor). Use instead of ownerPatientId. */
+  ownerExternalUserId?: InputMaybe<Scalars['ObjectID']['input']>;
+  ownerPatientId?: InputMaybe<Scalars['ObjectID']['input']>;
+  prefix?: InputMaybe<Scalars['String']['input']>;
+  recipientPatientId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
 
 export type GenerateOnboardingLinkInput = {
   assessmentType?: InputMaybe<Scalars['String']['input']>;
@@ -2133,6 +2827,19 @@ export type GenerateOnboardingLinkInput = {
   slotDate?: InputMaybe<Scalars['String']['input']>;
   slotEnd?: InputMaybe<Scalars['Timestamp']['input']>;
   slotStart?: InputMaybe<Scalars['Timestamp']['input']>;
+};
+
+export type GenerateShareLinkInput = {
+  /** Channel to share on */
+  channel: Scalars['String']['input'];
+  /** Referral code to share */
+  code: Scalars['String']['input'];
+};
+
+export type GetAvailableCouponsInput = {
+  centerId: Scalars['ObjectID']['input'];
+  patientId: Scalars['ObjectID']['input'];
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export type GetAvailableSlotsInput = {
@@ -2269,6 +2976,27 @@ export type GoalsDataStatus = {
   totalGoals: Scalars['Int']['output'];
 };
 
+export type ImportCodeItemInput = {
+  code: Scalars['String']['input'];
+  maxUses?: InputMaybe<Scalars['Int']['input']>;
+  /** A string, not ObjectID, so a mistyped ID is reported per row instead of rejecting the whole file. */
+  recipientPatientId?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type ImportCouponCodesInput = {
+  campaignId: Scalars['ObjectID']['input'];
+  codes: Array<ImportCodeItemInput>;
+  mode: CodeMode;
+};
+
+export type ImportCouponCodesResult = {
+  __typename?: 'ImportCouponCodesResult';
+  codes: Array<CouponCode>;
+  errors?: Maybe<Array<Scalars['String']['output']>>;
+  failedCount: Scalars['Int']['output'];
+  importedCount: Scalars['Int']['output'];
+};
+
 export type InAppNotification = {
   __typename?: 'InAppNotification';
   _id: Scalars['ObjectID']['output'];
@@ -2280,6 +3008,46 @@ export type InAppNotification = {
   title: Scalars['String']['output'];
   type: Scalars['String']['output'];
   updatedAt: Scalars['Timestamp']['output'];
+};
+
+export type InitiatePosTransactionInput = {
+  /** If this payment is creating an advance, provide the advance ID */
+  advanceId?: InputMaybe<Scalars['ObjectID']['input']>;
+  amount: Scalars['Float']['input'];
+  centerId: Scalars['ObjectID']['input'];
+  /** Ignored for routing. The terminal is always the centre's posDeviceId. */
+  deviceId?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Optional merchant-side reference — included in the Ezetap request as
+   * externalRefNumber so it appears on the POS receipt
+   */
+  externalRefNumber?: InputMaybe<Scalars['String']['input']>;
+  /**
+   * Client-generated key (e.g. a UUID). Reuse the same key across automatic
+   * retries of the same charge attempt — a repeated call with the same key
+   * returns the existing record instead of pushing a second charge to the
+   * terminal. Generate a new key when the user deliberately retries after a
+   * FAILED / CANCELLED / TIMEOUT transaction.
+   */
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  /** If this payment is settling an invoice, provide the invoice ID */
+  invoiceId?: InputMaybe<Scalars['ObjectID']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  patientId: Scalars['ObjectID']['input'];
+  /**
+   * For a package/advance purchase: the full CreateAdvanceInput payload,
+   * exactly as it would be sent to Mutation.createAdvance. Nothing is created
+   * yet — no Advance, Payment, or ledger entry — until the charge is captured;
+   * this payload is stored and replayed through createAdvance for the first
+   * time once the terminal confirms SUCCESS. Mirrors
+   * CreateAdvancePaymentLinkInput.advance.
+   */
+  pendingAdvanceInput?: InputMaybe<CreateAdvanceInput>;
+  /** Optional preferred-timing slot for this package, exactly as it would be sent to Mutation.createPreferredTiming. */
+  pendingPreferredTimingInput?: InputMaybe<CreatePreferredTimingInput>;
+  posPaymentMode: PosPaymentMode;
+  /** If this is a user-initiated retry of a failed/cancelled/timed-out charge, the prior transaction's ID (audit only) */
+  retryOfTransactionId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export type Invoice = DataRow & {
@@ -2300,6 +3068,7 @@ export type Invoice = DataRow & {
   patient: User;
   payment?: Maybe<PaymentField>;
   pdfUrl?: Maybe<Scalars['String']['output']>;
+  promotion?: Maybe<InvoicePromotion>;
   seqNo?: Maybe<Scalars['String']['output']>;
   staff?: Maybe<User>;
   status: InvoiceStatus;
@@ -2320,8 +3089,12 @@ export type Invoice = DataRow & {
 export type InvoiceFilter = {
   center?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   createdAt?: InputMaybe<Scalars['Timestamp']['input']>;
+  createdAtFrom?: InputMaybe<Scalars['Timestamp']['input']>;
+  createdAtTo?: InputMaybe<Scalars['Timestamp']['input']>;
   organization?: InputMaybe<Scalars['ObjectID']['input']>;
   patient?: InputMaybe<Scalars['ObjectID']['input']>;
+  /** Each invoice's reconciliation status — the same live lookup behind its row icon, not a stored field. */
+  reconStatus?: InputMaybe<Array<ReconciliationRowStatus>>;
   staff?: InputMaybe<Scalars['ObjectID']['input']>;
   status?: InputMaybe<InvoiceStatus>;
 };
@@ -2334,6 +3107,40 @@ export type InvoiceItem = {
   item: Service;
   price: Scalars['Float']['output'];
   quantity: Scalars['Int']['output'];
+};
+
+/**
+ * Live status of the latest payment link on an invoice.
+ * The dashboard subscribes to this while it waits for the patient to pay.
+ */
+export type InvoicePaymentWatch = {
+  __typename?: 'InvoicePaymentWatch';
+  amount?: Maybe<Scalars['Float']['output']>;
+  invoiceId: Scalars['ObjectID']['output'];
+  /**
+   * True when Razorpay captured this link after the invoice was already settled
+   * another way. The money needs a refund in Razorpay.
+   */
+  needsReconciliation?: Maybe<Scalars['Boolean']['output']>;
+  shortUrl?: Maybe<Scalars['String']['output']>;
+  status: PaymentLinkStatus;
+};
+
+export type InvoicePromotion = {
+  __typename?: 'InvoicePromotion';
+  code?: Maybe<Scalars['String']['output']>;
+  discountPaise?: Maybe<Scalars['Int']['output']>;
+  netAmount?: Maybe<Scalars['Float']['output']>;
+  originalAmount?: Maybe<Scalars['Float']['output']>;
+  redemptionId?: Maybe<Scalars['ObjectID']['output']>;
+};
+
+export type InvoicePromotionInput = {
+  code: Scalars['String']['input'];
+  discountPaise: Scalars['Int']['input'];
+  netAmount?: InputMaybe<Scalars['Float']['input']>;
+  originalAmount?: InputMaybe<Scalars['Float']['input']>;
+  redemptionId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export enum InvoiceSortField {
@@ -2589,9 +3396,25 @@ export type MessageTemplateFilter = {
 
 export enum MessageTemplateType {
   AdvanceReceipt = 'ADVANCE_RECEIPT',
+  AppointmentCancellation = 'APPOINTMENT_CANCELLATION',
   AppointmentConfirmation = 'APPOINTMENT_CONFIRMATION',
+  AppointmentConfirmationCa = 'APPOINTMENT_CONFIRMATION_CA',
   AppointmentReminder = 'APPOINTMENT_REMINDER',
+  AppointmentReminderFirstVisit = 'APPOINTMENT_REMINDER_FIRST_VISIT',
+  FirstSessionFeedback = 'FIRST_SESSION_FEEDBACK',
+  FirstVisitCreditExpiryReminder = 'FIRST_VISIT_CREDIT_EXPIRY_REMINDER',
+  FirstVisitCreditIssuance = 'FIRST_VISIT_CREDIT_ISSUANCE',
+  HappyHourCreditIssuance = 'HAPPY_HOUR_CREDIT_ISSUANCE',
+  IntakeFormReminder = 'INTAKE_FORM_REMINDER',
   Invoice = 'INVOICE',
+  InvoiceReceipt = 'INVOICE_RECEIPT',
+  PackageExpiryReminder = 'PACKAGE_EXPIRY_REMINDER',
+  PaymentLink = 'PAYMENT_LINK',
+  PlanValidityEnding = 'PLAN_VALIDITY_ENDING',
+  RetentionDay0 = 'RETENTION_DAY0',
+  RetentionDay1 = 'RETENTION_DAY1',
+  RetentionDay3 = 'RETENTION_DAY3',
+  RetentionDay7 = 'RETENTION_DAY7',
   Waitlist = 'WAITLIST'
 }
 
@@ -2607,6 +3430,62 @@ export type MetricDetail = {
   showOnDesktop?: Maybe<Scalars['Boolean']['output']>;
   showOnMobile?: Maybe<Scalars['Boolean']['output']>;
   unit: Scalars['String']['output'];
+};
+
+export type MultiBookingFailure = {
+  __typename?: 'MultiBookingFailure';
+  date: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+};
+
+export type MultiBookingResult = {
+  __typename?: 'MultiBookingResult';
+  batchId: Scalars['ObjectID']['output'];
+  createdAppointments: Array<Appointment>;
+  failures: Array<MultiBookingFailure>;
+  totalCreated: Scalars['Int']['output'];
+  totalFailed: Scalars['Int']['output'];
+  totalRequested: Scalars['Int']['output'];
+};
+
+export type MultiBookingScanInput = {
+  centerIds: Array<Scalars['ObjectID']['input']>;
+  consultantIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  daysOfWeek: Array<Scalars['Int']['input']>;
+  designation?: InputMaybe<Scalars['String']['input']>;
+  endTime: Scalars['Int']['input'];
+  patientId: Scalars['ObjectID']['input'];
+  startDate?: InputMaybe<Scalars['Timestamp']['input']>;
+  startTime: Scalars['Int']['input'];
+};
+
+export type MultiBookingScanResult = {
+  __typename?: 'MultiBookingScanResult';
+  availableCount: Scalars['Int']['output'];
+  candidates: Array<MultiBookingSlotCandidate>;
+  totalDaysScanned: Scalars['Int']['output'];
+  unavailableCount: Scalars['Int']['output'];
+};
+
+export type MultiBookingSlotCandidate = {
+  __typename?: 'MultiBookingSlotCandidate';
+  consultantId?: Maybe<Scalars['ObjectID']['output']>;
+  consultantName?: Maybe<Scalars['String']['output']>;
+  date: Scalars['String']['output'];
+  dateTimestamp: Scalars['Timestamp']['output'];
+  endTime: Scalars['Timestamp']['output'];
+  endTimeHHMM: Scalars['Int']['output'];
+  isAvailable: Scalars['Boolean']['output'];
+  startTime: Scalars['Timestamp']['output'];
+  startTimeHHMM: Scalars['Int']['output'];
+  unavailabilityReason?: Maybe<Scalars['String']['output']>;
+};
+
+export type MultiBookingSlotInput = {
+  consultantId?: InputMaybe<Scalars['ObjectID']['input']>;
+  date: Scalars['String']['input'];
+  endTime: Scalars['Timestamp']['input'];
+  startTime: Scalars['Timestamp']['input'];
 };
 
 export enum MuscleGroup {
@@ -2652,17 +3531,52 @@ export type Mutation = {
   /** Add records to a report */
   addRecords: AddRecordsResult;
   addSubjectiveRecord: SubjectiveRecord;
+  /**
+   * Reserves the benefit against a booking, atomically, so two requests
+   * racing for the last slot or the last of the budget can't both win.
+   * Returns a reservation with an expiry; re-calling with the same code on
+   * the same booking is idempotent.
+   */
+  applyCoupon: CouponReservationResult;
   /** Apply a control restriction to a patient. Admin only. */
   applyPatientControl: Array<PatientControl>;
   /** Approve an account deletion request (sets target user isActive: false). */
   approveAccountDeletionRequest: AccountDeletionRequest;
+  /** Match: reserve existing posting(s) against the capture. Creates no payment, no ledger row; channel and status unchanged. */
+  approveReconciliationMatch: ReconciliationActionResult;
+  archiveCampaign: Campaign;
+  assignCouponCode: CouponCode;
   /** Create or update permissions for a user in a specific scope */
   assignPermissions: UserPermissions;
   /** Create or update permissions for a user in a specific scope */
   assignRole: UserPermissions;
+  /** Attach: settle an unpaid invoice (or retry a payment link / POS attempt) with the money already captured. No new charge. */
+  attachReconciliationCapture: ReconciliationActionResult;
+  /** Cancel an unpaid link so it can no longer be paid. */
+  cancelPaymentLink: PaymentLink;
+  /** Cancel a pending POS transaction via the Ezetap Cancel API. */
+  cancelPosTransaction: PosTransaction;
+  /**
+   * Step 2: Poll Ezetap for the current transaction status and update the DB.
+   * Automatically creates a Payment record when status reaches SUCCESS.
+   */
+  checkPosTransactionStatus: PosTransaction;
   /** clear consultant and center caches (temporary fix for center tagging revert) */
   clearConsultantCaches: Scalars['Boolean']['output'];
   createAdvance: Advance;
+  /**
+   * Create a Razorpay Payment Link for a package/advance purchase bought with
+   * Pay-by-Link mode. Nothing is created yet — no Advance, Payment, or ledger
+   * entry — until the patient actually pays; poll or subscribe to
+   * advancePaymentWatch/advancePaymentUpdated (keyed by this link's _id) to
+   * find out when the Advance has been created.
+   */
+  createAdvancePaymentLink: PaymentLink;
+  /**
+   * Requires a signed-in clinician. Refused for an API key, for an account that may not use the agent, and
+   * for an appointment that is not this patient's or is at a center the clinician cannot access.
+   */
+  createAgentHandoff: AgentHandoff;
   createAgentReport: AgentReport;
   createApiKey: ApiKeyResponse;
   /** Create a new appointment */
@@ -2672,6 +3586,7 @@ export type Mutation = {
   createAutomationRule: AutomationRule;
   /** Create a new availability event. */
   createAvailabilityEvent: AvailabilityEvent;
+  createCampaign: Campaign;
   /** Create a new center */
   createCenter: Center;
   createConsultant: User;
@@ -2685,9 +3600,16 @@ export type Mutation = {
   /** create a goal */
   createGoals: Array<Goal>;
   createInvoice: Invoice;
+  /**
+   * Create a Razorpay Payment Link for an invoice's outstanding balance.
+   * Reuses an existing unpaid link for the same amount rather than issuing a
+   * duplicate, so the patient is never sent two links for one invoice.
+   */
+  createInvoicePaymentLink: PaymentLink;
   createLedger: Ledger;
   /** Create a new message template */
   createMessageTemplate: MessageTemplate;
+  createMultiBooking: MultiBookingResult;
   /** Create a new ObjectiveCollection entry */
   createObjectiveCollectionEntry: ObjectiveCollectionEntry;
   createOrder: Order;
@@ -2699,6 +3621,7 @@ export type Mutation = {
   createPatient: User;
   /** Create a new patient form */
   createPatientForm: PatientForm;
+  createPatientSupportConversation: SupportChatConversation;
   createPayment: Payment;
   /**
    * Create a new preferred timing slot
@@ -2751,6 +3674,8 @@ export type Mutation = {
   deletePatientForm: PatientForm;
   /** Delete a preferred timing slot (soft delete) */
   deletePreferredTiming: Scalars['Boolean']['output'];
+  /** Discard this browser's draft for a report. */
+  deleteReportDraft: Scalars['Boolean']['output'];
   /** Delete a role */
   deleteRole: Role;
   deleteRule: Scalars['Boolean']['output'];
@@ -2764,24 +3689,46 @@ export type Mutation = {
   deregisterDeviceToken: Scalars['Boolean']['output'];
   /** Duplicate entire goalset with all goals */
   duplicateGoalSet: GoalSet;
+  /** End the open app session and store sessionTime (login → close duration in ms). */
+  endAppSession?: Maybe<DeviceToken>;
   exportAdvancesAsPDF: ExportAdvancesAsPdfResponse;
   exportInvoicesAsPDF: ExportInvoicesAsPdfResponse;
   /** Export VALD data as PDF */
   exportValdDataAsPDF: ExportValdDataAsPdfResponse;
   /**
+   * Admin-only. Extends (or shortens) one or more PACKAGE advances' validTill —
+   * the audited, app-mediated replacement for a direct database edit. Accepts
+   * an array so a single-advance fix and a bulk correction use the same
+   * mutation; one failing item does not block the others. Each extension is
+   * automatically reconciled against the package-expiry reminder tier state
+   * (no WhatsApp message is sent for the extension itself — see
+   * ~/modules/package/expiry-reminder/tier-reconciler.ts).
+   */
+  extendPackageValidity: Array<ExtendPackageValidityResult>;
+  /**
    * Generate a shareable consent link for a patient (staff use only).
    * Returns a URL: consent.stance.health/[patientId]
    */
   generateConsentLink: Scalars['String']['output'];
+  generateCouponCodes: Array<CouponCode>;
   generateOnboardingLink: OnboardingLink;
+  /** Generate a shareable link with UTM parameters for a referral code */
+  generateShareLink: ShareLink;
   /** Get a list of available slots for a given host. */
   getAvailableSlots: Array<Maybe<TimeSlot>>;
   handleRazorpayWebhook: WebhookResponse;
+  importCouponCodes: ImportCouponCodesResult;
   /**
    * Auto-send OTP to the patient's email on page load. Returns masked email + token.
    * Public — no auth needed.
    */
   initiateConsentOTP: ConsentOtpChallenge;
+  /**
+   * Step 1: Persist a PosTransaction record in the DB (status=INITIATED),
+   * then call the Ezetap Start Pay API to push the request to the POS device.
+   * Returns immediately — the frontend should poll checkPosTransactionStatus.
+   */
+  initiatePosTransaction: PosTransaction;
   /** Remove all controls of a given type for a patient. Admin only. */
   liftAllPatientControlsOfType: Array<PatientControl>;
   /** Remove a specific control entry by its _id. Admin only. */
@@ -2806,6 +3753,7 @@ export type Mutation = {
   markAllNotificationsAsRead: Scalars['Boolean']['output'];
   /** Mark a single notification as read. */
   markNotificationAsRead: Scalars['Boolean']['output'];
+  markSupportChatRead: Scalars['Boolean']['output'];
   /**
    * Mark a single inbound message as read by advancing lastOpenedAt to that
    * message's receivedAt (watermark never moves backwards).
@@ -2822,7 +3770,9 @@ export type Mutation = {
    * yet expired.
    */
   pauseAdvance: PauseHistory;
+  pauseCampaign: Campaign;
   pong: Ping;
+  publishCampaign: Campaign;
   /** Admin: publish a new or updated policy clause. */
   publishPolicy: Policy;
   /** Re-activate a deactivated user account (sets target user isActive: true). */
@@ -2832,15 +3782,28 @@ export type Mutation = {
    * Called at the end of the onboarding consent screen.
    */
   recordConsent: ConsentRecord;
+  /** Investigate / repair: record a note and flag for finance. No financial change. */
+  recordReconciliationNote: ReconciliationActionResult;
   refreshAllAlerts: RefreshResult;
   refreshPatientAlerts?: Maybe<PatientAlert>;
+  /**
+   * Refresh the local Razorpay cache. Without a range: only payments Razorpay
+   * created since the newest one already cached (the scheduler re-syncs today
+   * and yesterday every 3 hours). With a range: re-syncs those whole IST
+   * days (backfill).
+   */
+  refreshRazorpayPayments: RazorpayPaymentSyncResult;
   refreshToken: Scalars['String']['output'];
   /** Register or update a device FCM token for the authenticated patient. */
   registerDeviceToken: DeviceToken;
   /** Reject an account deletion request. */
   rejectAccountDeletionRequest: AccountDeletionRequest;
+  /** Releases a held reservation. The count goes back; the history stays. */
+  removeCoupon?: Maybe<CouponUsage>;
   /** Submit an account deletion request for the authenticated user. */
   requestAccountDeletion: AccountDeletionRequest;
+  /** Re-send an unpaid link over Razorpay's email or SMS. */
+  resendPaymentLink: Scalars['Boolean']['output'];
   /** Reset a user's password (sends OTP and resets password) */
   resetPassword: Scalars['Boolean']['output'];
   /**
@@ -2849,16 +3812,21 @@ export type Mutation = {
    */
   resetPasswordWithOTP: Scalars['Boolean']['output'];
   resolveAlert?: Maybe<PatientAlert>;
+  /** Resolve a capture with no billing record: create an advance from it, or keep it unresolved. */
+  resolveUnmatchedCapture: ReconciliationActionResult;
   /**
    * Resume a paused advance. This marks the pause as ended but does NOT
    * restore validity on the original advance. The remaining days are still
    * available as carryover for the next package purchase.
    */
   resumeAdvance: PauseHistory;
+  resumeCampaign: Campaign;
   /** Log out from all sessions except the current one */
   revokeAllOtherSessions: Scalars['Int']['output'];
   /** Log out from a specific session */
   revokeSession: Scalars['Boolean']['output'];
+  /** (Re)computes reconciliation cases for the range. Read-only toward invoices and payments; safe to repeat. */
+  runReconciliationScan: ReconciliationScanResult;
   sendAppointmentEmail: EmailResponse;
   sendConsultantMeetInvite: EmailResponse;
   /** Send OTP to the given Email and Returns an OtpChallenge as Response */
@@ -2888,8 +3856,44 @@ export type Mutation = {
    * phone (SMS). Used by the in-app Settings → Password flow.
    */
   sendPasswordResetOTPForCurrentUser: PasswordResetChallenge;
+  sendPatientSupportMessage: Scalars['Boolean']['output'];
+  /**
+   * Send a plan_validity_ending WhatsApp message to the patient via Interakt API.
+   * Notifies the patient that their package is about to expire.
+   * Returns true if the message was sent successfully.
+   */
+  sendPlanValidityReminder: Scalars['Boolean']['output'];
+  sendSupportChatReply: Scalars['Boolean']['output'];
+  setCampaignActive: Campaign;
+  setCouponCodeActive: CouponCode;
+  setCouponCodeStatus: CouponCode;
+  /** Make this the organization's app Refer-a-Friend program (unsets any other), or unset it. */
+  setDefaultReferralCampaign: Campaign;
+  setSupportChatConversationStatus: Scalars['Boolean']['output'];
+  /** Mark the start of an app session on an existing device token (sets loginTime). */
+  startAppSession?: Maybe<DeviceToken>;
+  submitUserFeedback: EmailResponse;
   toggleAutomationRule: AutomationRule;
   toggleRule: Rule;
+  /**
+   * Manually trigger the first-session CSAT WhatsApp flow for a patient.
+   * Sends the first_session_feedback_form template. Returns true if the send
+   * was attempted (does NOT guarantee delivery — Interakt is async).
+   */
+  triggerCsatSurvey: Scalars['Boolean']['output'];
+  /**
+   * Convenience for the patient profile page, which has no appointment context
+   * handy: resolves the patient's most recent FOLLOW_UP + PAID appointment and
+   * sends the NPS request for it. Fails if no eligible appointment exists.
+   */
+  triggerLatestNpsScoreRequest: Scalars['Boolean']['output'];
+  /**
+   * Manually trigger the NPS score request (nps_test_12_nov) for a FOLLOW_UP
+   * appointment. Resolves the appointment's own center to push
+   * google_review_link, and records the logged-in user as triggeredBy.
+   * Returns true if the send was attempted (does NOT guarantee delivery).
+   */
+  triggerNpsScoreRequest: Scalars['Boolean']['output'];
   triggerPaymentReconciliation: ReconciliationResponse;
   /** Unlock a slot */
   unlockSlot: Scalars['Boolean']['output'];
@@ -2900,6 +3904,7 @@ export type Mutation = {
   updateAutomationRule: AutomationRule;
   /** Update an availability event. */
   updateAvailabilityEvent: AvailabilityEvent;
+  updateCampaign: Campaign;
   /** Update a center */
   updateCenter: Center;
   updateConsultant: User;
@@ -2929,6 +3934,8 @@ export type Mutation = {
   /** Update an existing patient form */
   updatePatientForm: PatientForm;
   updatePatientRecommendations: User;
+  /** Turn automated WhatsApp on or off for a patient. Admin only. */
+  updatePatientSendMessage: User;
   /** Update an existing preferred timing slot */
   updatePreferredTiming: PreferredTimingSlot;
   /** Update records of a report */
@@ -2951,9 +3958,16 @@ export type Mutation = {
   updateStatusEditPermission: StatusEditPermission;
   /** Update token definition */
   updateToken: Token;
+  /**
+   * Create a new package advance for a larger package, move unused balances,
+   * and credit the session-price gap on sessions already used.
+   */
+  upgradeAdvancePackage: Advance;
   uploadFile: File;
   /** Create or update a match record */
   upsertMatch: Match;
+  /** Create or update this browser's draft for a report. */
+  upsertReportDraft: ReportDraft;
   /** Verify the consent OTP without requiring the frontend to know the real email. */
   verifyConsentOTP: Scalars['Boolean']['output'];
   verifyEmailOTP: AuthenticatedSession;
@@ -3030,6 +4044,11 @@ export type MutationAddSubjectiveRecordArgs = {
 };
 
 
+export type MutationApplyCouponArgs = {
+  input: ApplyCouponInput;
+};
+
+
 export type MutationApplyPatientControlArgs = {
   input: ApplyPatientControlInput;
 };
@@ -3037,6 +4056,21 @@ export type MutationApplyPatientControlArgs = {
 
 export type MutationApproveAccountDeletionRequestArgs = {
   requestId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationApproveReconciliationMatchArgs = {
+  input: ApproveReconciliationMatchInput;
+};
+
+
+export type MutationArchiveCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationAssignCouponCodeArgs = {
+  input: AssignCouponCodeInput;
 };
 
 
@@ -3050,8 +4084,39 @@ export type MutationAssignRoleArgs = {
 };
 
 
+export type MutationAttachReconciliationCaptureArgs = {
+  input: AttachReconciliationCaptureInput;
+};
+
+
+export type MutationCancelPaymentLinkArgs = {
+  paymentLinkId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationCancelPosTransactionArgs = {
+  posTransactionId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationCheckPosTransactionStatusArgs = {
+  posTransactionId: Scalars['ObjectID']['input'];
+};
+
+
 export type MutationCreateAdvanceArgs = {
   input: CreateAdvanceInput;
+};
+
+
+export type MutationCreateAdvancePaymentLinkArgs = {
+  input: CreateAdvancePaymentLinkInput;
+};
+
+
+export type MutationCreateAgentHandoffArgs = {
+  appointmentId: Scalars['ObjectID']['input'];
+  patientId: Scalars['ObjectID']['input'];
 };
 
 
@@ -3083,6 +4148,11 @@ export type MutationCreateAutomationRuleArgs = {
 export type MutationCreateAvailabilityEventArgs = {
   availability: CreateAvailabilityEventInput;
   event: CreateEventInput;
+};
+
+
+export type MutationCreateCampaignArgs = {
+  input: CreateCampaignInput;
 };
 
 
@@ -3127,6 +4197,11 @@ export type MutationCreateInvoiceArgs = {
 };
 
 
+export type MutationCreateInvoicePaymentLinkArgs = {
+  input: CreateInvoicePaymentLinkInput;
+};
+
+
 export type MutationCreateLedgerArgs = {
   input: CreateLedgerInput;
 };
@@ -3134,6 +4209,11 @@ export type MutationCreateLedgerArgs = {
 
 export type MutationCreateMessageTemplateArgs = {
   input: CreateMessageTemplateInput;
+};
+
+
+export type MutationCreateMultiBookingArgs = {
+  input: CreateMultiBookingInput;
 };
 
 
@@ -3310,6 +4390,12 @@ export type MutationDeletePreferredTimingArgs = {
 };
 
 
+export type MutationDeleteReportDraftArgs = {
+  clientId: Scalars['String']['input'];
+  reportId: Scalars['ObjectID']['input'];
+};
+
+
 export type MutationDeleteRoleArgs = {
   id: Scalars['ObjectID']['input'];
 };
@@ -3345,6 +4431,11 @@ export type MutationDuplicateGoalSetArgs = {
 };
 
 
+export type MutationEndAppSessionArgs = {
+  input: EndAppSessionInput;
+};
+
+
 export type MutationExportAdvancesAsPdfArgs = {
   advanceIds: Array<Scalars['ObjectID']['input']>;
 };
@@ -3361,13 +4452,28 @@ export type MutationExportValdDataAsPdfArgs = {
 };
 
 
+export type MutationExtendPackageValidityArgs = {
+  items: Array<ExtendPackageValidityItemInput>;
+};
+
+
 export type MutationGenerateConsentLinkArgs = {
   patientId: Scalars['ObjectID']['input'];
 };
 
 
+export type MutationGenerateCouponCodesArgs = {
+  input: GenerateCouponCodesInput;
+};
+
+
 export type MutationGenerateOnboardingLinkArgs = {
   input: GenerateOnboardingLinkInput;
+};
+
+
+export type MutationGenerateShareLinkArgs = {
+  input: GenerateShareLinkInput;
 };
 
 
@@ -3382,8 +4488,18 @@ export type MutationHandleRazorpayWebhookArgs = {
 };
 
 
+export type MutationImportCouponCodesArgs = {
+  input: ImportCouponCodesInput;
+};
+
+
 export type MutationInitiateConsentOtpArgs = {
   patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationInitiatePosTransactionArgs = {
+  input: InitiatePosTransactionInput;
 };
 
 
@@ -3425,6 +4541,11 @@ export type MutationMarkNotificationAsReadArgs = {
 };
 
 
+export type MutationMarkSupportChatReadArgs = {
+  conversationId: Scalars['String']['input'];
+};
+
+
 export type MutationMarkWhatsAppInboundMessageReadArgs = {
   inboundMessageId: Scalars['ObjectID']['input'];
   patientId: Scalars['ObjectID']['input'];
@@ -3441,8 +4562,18 @@ export type MutationPauseAdvanceArgs = {
 };
 
 
+export type MutationPauseCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+};
+
+
 export type MutationPongArgs = {
   input: PongInput;
+};
+
+
+export type MutationPublishCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
 };
 
 
@@ -3462,8 +4593,19 @@ export type MutationRecordConsentArgs = {
 };
 
 
+export type MutationRecordReconciliationNoteArgs = {
+  input: RecordReconciliationNoteInput;
+};
+
+
 export type MutationRefreshPatientAlertsArgs = {
   patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationRefreshRazorpayPaymentsArgs = {
+  fromDate?: InputMaybe<Scalars['Timestamp']['input']>;
+  toDate?: InputMaybe<Scalars['Timestamp']['input']>;
 };
 
 
@@ -3483,8 +4625,19 @@ export type MutationRejectAccountDeletionRequestArgs = {
 };
 
 
+export type MutationRemoveCouponArgs = {
+  usageId: Scalars['ObjectID']['input'];
+};
+
+
 export type MutationRequestAccountDeletionArgs = {
   reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationResendPaymentLinkArgs = {
+  medium: Scalars['String']['input'];
+  paymentLinkId: Scalars['ObjectID']['input'];
 };
 
 
@@ -3504,13 +4657,29 @@ export type MutationResolveAlertArgs = {
 };
 
 
+export type MutationResolveUnmatchedCaptureArgs = {
+  input: ResolveUnmatchedCaptureInput;
+};
+
+
 export type MutationResumeAdvanceArgs = {
   pauseId: Scalars['ObjectID']['input'];
 };
 
 
+export type MutationResumeCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+};
+
+
 export type MutationRevokeSessionArgs = {
   sessionId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationRunReconciliationScanArgs = {
+  fromDate: Scalars['Timestamp']['input'];
+  toDate: Scalars['Timestamp']['input'];
 };
 
 
@@ -3554,6 +4723,63 @@ export type MutationSendPasswordResetOtpArgs = {
 };
 
 
+export type MutationSendPatientSupportMessageArgs = {
+  content: Scalars['String']['input'];
+  conversationId: Scalars['String']['input'];
+};
+
+
+export type MutationSendPlanValidityReminderArgs = {
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationSendSupportChatReplyArgs = {
+  content: Scalars['String']['input'];
+  conversationId: Scalars['String']['input'];
+};
+
+
+export type MutationSetCampaignActiveArgs = {
+  id: Scalars['ObjectID']['input'];
+  isActive: Scalars['Boolean']['input'];
+};
+
+
+export type MutationSetCouponCodeActiveArgs = {
+  id: Scalars['ObjectID']['input'];
+  isActive: Scalars['Boolean']['input'];
+};
+
+
+export type MutationSetCouponCodeStatusArgs = {
+  id: Scalars['ObjectID']['input'];
+  status: CodeStatus;
+};
+
+
+export type MutationSetDefaultReferralCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+  isDefault: Scalars['Boolean']['input'];
+};
+
+
+export type MutationSetSupportChatConversationStatusArgs = {
+  conversationId: Scalars['String']['input'];
+  status: Scalars['String']['input'];
+};
+
+
+export type MutationStartAppSessionArgs = {
+  deviceId: Scalars['String']['input'];
+};
+
+
+export type MutationSubmitUserFeedbackArgs = {
+  input: SubmitUserFeedbackInput;
+};
+
+
 export type MutationToggleAutomationRuleArgs = {
   id: Scalars['ObjectID']['input'];
 };
@@ -3561,6 +4787,23 @@ export type MutationToggleAutomationRuleArgs = {
 
 export type MutationToggleRuleArgs = {
   seqNo: Scalars['String']['input'];
+};
+
+
+export type MutationTriggerCsatSurveyArgs = {
+  appointmentId?: InputMaybe<Scalars['ObjectID']['input']>;
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationTriggerLatestNpsScoreRequestArgs = {
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationTriggerNpsScoreRequestArgs = {
+  appointmentId: Scalars['ObjectID']['input'];
+  patientId: Scalars['ObjectID']['input'];
 };
 
 
@@ -3597,6 +4840,12 @@ export type MutationUpdateAvailabilityEventArgs = {
   availability?: InputMaybe<UpdateAvailabilityEventInput>;
   event?: InputMaybe<UpdateEventInput>;
   id: Scalars['ObjectID']['input'];
+};
+
+
+export type MutationUpdateCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+  input: UpdateCampaignInput;
 };
 
 
@@ -3701,6 +4950,12 @@ export type MutationUpdatePatientRecommendationsArgs = {
 };
 
 
+export type MutationUpdatePatientSendMessageArgs = {
+  patientId: Scalars['ObjectID']['input'];
+  sendMessage: Scalars['Boolean']['input'];
+};
+
+
 export type MutationUpdatePreferredTimingArgs = {
   id: Scalars['ObjectID']['input'];
   input: UpdatePreferredTimingInput;
@@ -3763,6 +5018,12 @@ export type MutationUpdateTokenArgs = {
 };
 
 
+export type MutationUpgradeAdvancePackageArgs = {
+  advanceId: Scalars['ObjectID']['input'];
+  input: UpgradeAdvancePackageInput;
+};
+
+
 export type MutationUploadFileArgs = {
   input: FileUploadInput;
 };
@@ -3770,6 +5031,15 @@ export type MutationUploadFileArgs = {
 
 export type MutationUpsertMatchArgs = {
   input: UpsertMatchInput;
+};
+
+
+export type MutationUpsertReportDraftArgs = {
+  clientId: Scalars['String']['input'];
+  formSource?: InputMaybe<Scalars['String']['input']>;
+  input: RecordsInput;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
+  reportId: Scalars['ObjectID']['input'];
 };
 
 
@@ -3810,6 +5080,16 @@ export type MutationWaiveInvoiceArgs = {
   input: WaiveInvoiceInput;
 };
 
+export type NprsInput = {
+  value?: InputMaybe<Scalars['Int']['input']>;
+};
+
+/** Numeric Pain Rating Scale (0 = no pain, 10 = worst pain). */
+export type NprsRecord = {
+  __typename?: 'NPRSRecord';
+  value?: Maybe<Scalars['Int']['output']>;
+};
+
 export type NewSummary = {
   __typename?: 'NewSummary';
   _id: Scalars['ObjectID']['output'];
@@ -3820,7 +5100,9 @@ export type NewSummary = {
   patient: User;
   patientName?: Maybe<Scalars['String']['output']>;
   sections?: Maybe<Scalars['JSON']['output']>;
+  unverifiedReasons?: Maybe<Array<Scalars['String']['output']>>;
   updatedAt?: Maybe<Scalars['Timestamp']['output']>;
+  verificationStatus?: Maybe<Scalars['String']['output']>;
 };
 
 export type NotificationFeedResponse = {
@@ -3837,6 +5119,50 @@ export enum NotificationStatus {
   Sent = 'SENT'
 }
 
+export type NpsRatingResult = {
+  __typename?: 'NpsRatingResult';
+  /**
+   * Patient's lifetime weighted average across every genuine NPS reply they've
+   * given (not just the latest one). Weighted average using bucket midpoints
+   * (1-3 → 2, 4-6 → 5, 7-8 → 7.5, 9-10 → 9.5). Stored on the patient record,
+   * kept fresh on every new reply — not recomputed on each read.
+   */
+  average?: Maybe<Scalars['Float']['output']>;
+  /** Lower bound of range, as a number — for sort/filter/colour-coding only, not for display as "the score". */
+  lowerBound: Scalars['Int']['output'];
+  /**
+   * The exact range the patient replied with, e.g. "1 - 3" or "9 - 10".
+   * Not a single number — the template's reply options are ranges, not
+   * individual scores, so this is shown as-is rather than collapsed into one.
+   */
+  range: Scalars['String']['output'];
+  /** When the patient submitted their score */
+  receivedAt: Scalars['Timestamp']['output'];
+  /** How many genuine NPS replies this average is based on. */
+  responseCount: Scalars['Int']['output'];
+};
+
+/**
+ * Org-wide NPS average for one completed Monday-Sunday IST week, computed
+ * from genuine score replies (see WhatsAppOutboundMessage.purpose
+ * NPS_SCORE_REQUEST). Weighted average uses each reply range's midpoint
+ * (1-3 → 2, 4-6 → 5, 7-8 → 7.5, 9-10 → 9.5).
+ */
+export type NpsWeeklySnapshot = {
+  __typename?: 'NpsWeeklySnapshot';
+  _id: Scalars['ObjectID']['output'];
+  /** Weighted average, null when totalResponses is 0 */
+  average?: Maybe<Scalars['Float']['output']>;
+  /** Count of responses per bucket, e.g. { "1-3": 5, "4-6": 15, "7-8": 30, "9-10": 50 } */
+  bucketCounts: Scalars['JSON']['output'];
+  /** Patient id per bucket, one entry per response — e.g. { "1-3": ["..."], "9-10": ["...", "..."] }. Lets you trace who's behind a bucket count, not just the number. */
+  bucketPatients: Scalars['JSON']['output'];
+  computedAt: Scalars['Timestamp']['output'];
+  totalResponses: Scalars['Int']['output'];
+  weekEnd: Scalars['Timestamp']['output'];
+  weekStart: Scalars['Timestamp']['output'];
+};
+
 export type ObjectiveAssessmentInput = {
   tests: Array<InputMaybe<ObjectiveTestInput>>;
 };
@@ -3850,8 +5176,11 @@ export type ObjectiveCollectionEntry = {
   __typename?: 'ObjectiveCollectionEntry';
   _id: Scalars['ObjectID']['output'];
   calculationType?: Maybe<Scalars['String']['output']>;
+  category?: Maybe<TestCategory>;
   createdAt?: Maybe<Scalars['Timestamp']['output']>;
   dataType?: Maybe<Scalars['String']['output']>;
+  /** Only verified tests are offered in the Test Name dropdown. */
+  isVerified?: Maybe<Scalars['Boolean']['output']>;
   normativeRangeMax?: Maybe<Scalars['Float']['output']>;
   normativeRangeMin?: Maybe<Scalars['Float']['output']>;
   testDetail?: Maybe<Scalars['String']['output']>;
@@ -3863,7 +5192,9 @@ export type ObjectiveCollectionEntry = {
 
 export type ObjectiveCollectionEntryInput = {
   calculationType: Scalars['String']['input'];
+  category?: InputMaybe<TestCategory>;
   dataType: Scalars['String']['input'];
+  isVerified?: InputMaybe<Scalars['Boolean']['input']>;
   normativeRangeMax: Scalars['Float']['input'];
   normativeRangeMin: Scalars['Float']['input'];
   testDetail: Scalars['String']['input'];
@@ -3901,6 +5232,7 @@ export type ObjectiveGoalRecordInput = {
 export type ObjectiveTest = {
   __typename?: 'ObjectiveTest';
   calculationType?: Maybe<CalculationType>;
+  category?: Maybe<TestCategory>;
   comments?: Maybe<Scalars['String']['output']>;
   dataType?: Maybe<Scalars['String']['output']>;
   exerciseId?: Maybe<Scalars['String']['output']>;
@@ -3919,6 +5251,7 @@ export type ObjectiveTest = {
 
 export type ObjectiveTestInput = {
   calculationType?: InputMaybe<CalculationType>;
+  category?: InputMaybe<TestCategory>;
   comments?: InputMaybe<Scalars['String']['input']>;
   dataType?: InputMaybe<Scalars['String']['input']>;
   exerciseId?: InputMaybe<Scalars['String']['input']>;
@@ -3989,6 +5322,17 @@ export type Organization = DataRow & {
   isActive: Scalars['Boolean']['output'];
   logo?: Maybe<Scalars['URL']['output']>;
   panNumber: Scalars['String']['output'];
+  /** Ezetap merchant appKey — shared by all centres under this org. */
+  posAppKey?: Maybe<Scalars['String']['output']>;
+  /**
+   * Demo vs Live Ezetap environment. Flip this when going production.
+   * DEMO → https://demo.ezetap.com · LIVE → https://www.ezetap.com
+   */
+  posEnvironment?: Maybe<PosEnvironment>;
+  /** Merchant's Ezetap orgCode — included in POS requests when set. */
+  posOrgCode?: Maybe<Scalars['String']['output']>;
+  /** Ezetap API User ID — shared by all centres under this org. NOT the terminal TID. */
+  posUsername?: Maybe<Scalars['String']['output']>;
   socialLinks: Array<Scalars['URL']['output']>;
   updatedAt: Scalars['Timestamp']['output'];
   version: Scalars['Int']['output'];
@@ -4117,6 +5461,40 @@ export enum PackageLedgerPatientRole {
   PackageOwner = 'PACKAGE_OWNER'
 }
 
+export type PackageUpgradePerson = {
+  __typename?: 'PackageUpgradePerson';
+  patientId: Scalars['ObjectID']['output'];
+  role: Scalars['String']['output'];
+  rupeeBalance: Scalars['Float']['output'];
+  rupeesMoved: Scalars['Float']['output'];
+  sessionsGranted: Scalars['Int']['output'];
+  sessionsLeft: Scalars['Int']['output'];
+  sessionsOnNewAdvance: Scalars['Int']['output'];
+  sessionsUsed: Scalars['Int']['output'];
+};
+
+export type PackageUpgradeQuote = {
+  __typename?: 'PackageUpgradeQuote';
+  allowed: Scalars['Boolean']['output'];
+  amountDue: Scalars['Float']['output'];
+  code?: Maybe<Scalars['String']['output']>;
+  /** Cost of sessionsPending at the new session price. */
+  idealBalance: Scalars['Float']['output'];
+  message?: Maybe<Scalars['String']['output']>;
+  newPackagePrice: Scalars['Float']['output'];
+  newSessionCount: Scalars['Int']['output'];
+  newSessionPrice: Scalars['Float']['output'];
+  oldPackagePrice: Scalars['Float']['output'];
+  oldSessionCount: Scalars['Int']['output'];
+  oldSessionPrice: Scalars['Float']['output'];
+  people: Array<PackageUpgradePerson>;
+  rateCredit: Scalars['Float']['output'];
+  /** Sessions that will be granted on the new advance. */
+  sessionsPending: Scalars['Int']['output'];
+  totalConsumed: Scalars['Int']['output'];
+  transferredBalances: Scalars['Float']['output'];
+};
+
 export type PaginatedAdvances = {
   __typename?: 'PaginatedAdvances';
   data: Array<AdvanceWithBalance>;
@@ -4190,6 +5568,8 @@ export type Patient = {
   /** Semver policy version they last accepted e.g. '1.0.0' */
   consentPolicyVersion?: Maybe<Scalars['String']['output']>;
   consultant?: Maybe<User>;
+  /** Every physio / S&C consultant the patient has had, one entry per stint, oldest first */
+  consultantHistory?: Maybe<Array<ConsultantHistoryEntry>>;
   dob?: Maybe<Scalars['Timestamp']['output']>;
   firstName: Scalars['String']['output'];
   gender: Gender;
@@ -4198,12 +5578,18 @@ export type Patient = {
   patientType?: Maybe<PatientType>;
   /** Epoch ms when this patient was paused */
   pausedAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** Current physiotherapist: consultant of the most recently paid physio appointment */
+  primaryPhysio?: Maybe<User>;
+  /** Current S&C coach: consultant of the most recently paid S&C appointment */
+  primarySNC?: Maybe<User>;
   profilePicture?: Maybe<Scalars['String']['output']>;
   /** Latest recommendations synced from the most recent report */
   recommendations?: Maybe<Array<Maybe<RecommendationSnapshot>>>;
   referral?: Maybe<Referral>;
   /** Epoch ms scheduled resume date — stored when transitioning to PAUSED */
   scheduledResumeDate?: Maybe<Scalars['Timestamp']['output']>;
+  /** When false, automated WhatsApp to this patient is skipped. Missing means on. */
+  sendMessage?: Maybe<Scalars['Boolean']['output']>;
   status?: Maybe<PatientStatus>;
   /** Web attribution data stamped at first booking */
   webAnalytics?: Maybe<PatientWebAnalytics>;
@@ -4328,6 +5714,21 @@ export type PatientGoalsInput = {
   shortTermGoals?: InputMaybe<Array<InputMaybe<PatientGoalEntryInput>>>;
 };
 
+export type PatientPackageBalance = {
+  __typename?: 'PatientPackageBalance';
+  _id: Scalars['ObjectID']['output'];
+  advance: Scalars['ObjectID']['output'];
+  advanceSeqNo?: Maybe<Scalars['String']['output']>;
+  advanceType?: Maybe<Scalars['String']['output']>;
+  balance: Scalars['Float']['output'];
+  balanceUpdatedAt: Scalars['Timestamp']['output'];
+  center: Scalars['ObjectID']['output'];
+  packageName: Scalars['String']['output'];
+  patient: Scalars['ObjectID']['output'];
+  sessionBalance?: Maybe<Scalars['Int']['output']>;
+  sessions?: Maybe<Scalars['Int']['output']>;
+};
+
 export type PatientPhaseAnalysis = {
   __typename?: 'PatientPhaseAnalysis';
   _id: Scalars['ObjectID']['output'];
@@ -4340,6 +5741,21 @@ export type PatientPhaseAnalysis = {
   phases?: Maybe<Scalars['JSON']['output']>;
   protocolAndGoalShifts?: Maybe<Array<Scalars['String']['output']>>;
   updatedAt?: Maybe<Scalars['Timestamp']['output']>;
+};
+
+export type PatientReferralCode = {
+  __typename?: 'PatientReferralCode';
+  /** Benefit terms description (derived from eligibility rule and validity) */
+  benefitTerms: Scalars['String']['output'];
+  /** Campaign name */
+  campaignName?: Maybe<Scalars['String']['output']>;
+  code: Scalars['String']['output'];
+  /** Benefit amount for the referee (in rupees) */
+  refereeBenefit: Scalars['Float']['output'];
+  /** Patient's referral code for sharing */
+  referralCode: Scalars['String']['output'];
+  /** Benefit amount for the referrer (in rupees) */
+  referrerBenefit: Scalars['Float']['output'];
 };
 
 export type PatientStats = {
@@ -4429,6 +5845,8 @@ export type PatientWebAnalytics = {
   fbc?: Maybe<Scalars['String']['output']>;
   /** Meta browser ID (_fbp cookie) */
   fbp?: Maybe<Scalars['String']['output']>;
+  /** First coupon/referral code ever associated with this visitor — set once, never overwritten */
+  firstCouponCode?: Maybe<Scalars['String']['output']>;
   /** Epoch ms — when we first saw this browser */
   firstTouchAt?: Maybe<Scalars['Timestamp']['output']>;
   /** Google Ads conversion linker */
@@ -4437,12 +5855,16 @@ export type PatientWebAnalytics = {
   gclid?: Maybe<Scalars['String']['output']>;
   /** First landing page path the visitor hit on the booking site */
   landingPage?: Maybe<Scalars['String']['output']>;
+  /** Most recent coupon touch — overwritten on every new touch, independent of the first-touch code */
+  lastCouponCode?: Maybe<Scalars['String']['output']>;
   /** Epoch ms — most recent tracking event */
   lastTouchAt?: Maybe<Scalars['Timestamp']['output']>;
   /** Ad placement */
   placement?: Maybe<Scalars['String']['output']>;
   /** HTTP referrer at registration time */
   referrer?: Maybe<Scalars['String']['output']>;
+  /** Coupon present at the moment this patient registered — written once, kept separate from later touches */
+  registrationCoupon?: Maybe<Scalars['String']['output']>;
   /** Total unique sessions across all visits */
   totalSessions?: Maybe<Scalars['Int']['output']>;
   /** Total page-loads tracked */
@@ -4461,6 +5883,8 @@ export type PatientWebAnalytics = {
   utmMedium?: Maybe<Scalars['String']['output']>;
   /** Last-touch UTM network */
   utmNetwork?: Maybe<Scalars['String']['output']>;
+  /** Last Stance page before booking, e.g. "/" for home or "/services". */
+  utmReferer?: Maybe<Scalars['String']['output']>;
   /** Last-touch UTM source (e.g. google, facebook) */
   utmSource?: Maybe<Scalars['String']['output']>;
   /** Last-touch UTM term (keyword) */
@@ -4500,6 +5924,8 @@ export type Payment = DataRow & {
   _id: Scalars['ObjectID']['output'];
   amount: Scalars['Float']['output'];
   center: Center;
+  /** Null for payments created before this field existed. */
+  channel?: Maybe<PaymentChannel>;
   createdAt: Scalars['Timestamp']['output'];
   isActive: Scalars['Boolean']['output'];
   mode: PaymentMode;
@@ -4516,12 +5942,101 @@ export type Payment = DataRow & {
   version: Scalars['Int']['output'];
 };
 
+/**
+ * How this payment was actually taken — distinct from `mode` (the underlying
+ * instrument: CASH/CARD/UPI/etc). A POS card payment and a frontdesk-keyed card
+ * payment both have mode=CARD, but only `channel` tells them apart.
+ * Server-determined only — never settable via CreatePaymentInput.
+ */
+export enum PaymentChannel {
+  /**
+   * The small token/hold payment made while booking an appointment via Razorpay
+   * Checkout — from either the mobile app or the web booking widget (both hit
+   * the exact same backend order flow, there's no way to tell them apart
+   * server-side today). Not a sent Payment Link.
+   */
+  BookingCheckout = 'BOOKING_CHECKOUT',
+  /** Frontdesk/admin directly recorded this payment (Create Invoice, Create Advance, Update Invoice, package upgrade, refunds). */
+  Manual = 'MANUAL',
+  /** Paid via a Razorpay Payment Link sent to the patient. */
+  PaymentLink = 'PAYMENT_LINK',
+  /** Paid via a POS/Ezetap card terminal. */
+  Pos = 'POS'
+}
+
 export type PaymentField = Payment | Payments;
 
 export type PaymentFieldInput = {
   payment?: InputMaybe<CreatePaymentInput>;
   payments?: InputMaybe<Array<CreatePaymentInput>>;
 };
+
+/**
+ * A Razorpay Payment Link raised against an invoice. The patient opens `shortUrl`
+ * and pays; a `payment_link.paid` webhook then settles the invoice.
+ */
+export type PaymentLink = DataRow & {
+  __typename?: 'PaymentLink';
+  _id: Scalars['ObjectID']['output'];
+  /**
+   * Set once a pending package/advance purchase link is paid and the Advance
+   * has actually been created. Null while the link is still unpaid — see
+   * Mutation.createAdvancePaymentLink.
+   */
+  advance?: Maybe<Advance>;
+  /** Amount requested, in rupees */
+  amount: Scalars['Float']['output'];
+  /** Amount received so far, in rupees */
+  amountPaid?: Maybe<Scalars['Float']['output']>;
+  center?: Maybe<Center>;
+  createdAt: Scalars['Timestamp']['output'];
+  /** Unix ms after which the link stops accepting payment */
+  expiresAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** Set when this link settles an existing Invoice. */
+  invoice?: Maybe<Invoice>;
+  isActive: Scalars['Boolean']['output'];
+  needsReconciliation?: Maybe<Scalars['Boolean']['output']>;
+  /** Channels this link was dispatched on */
+  notifiedVia?: Maybe<Array<PaymentLinkChannel>>;
+  organization?: Maybe<Organization>;
+  patient?: Maybe<User>;
+  /** Razorpay payment id once paid, e.g. pay_... */
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  /** Razorpay identifier, e.g. plink_ERgihyaAAC0VNW */
+  razorpayPaymentLinkId: Scalars['String']['output'];
+  /**
+   * The previous (cancelled/expired) link this one retries, if any — chains
+   * the audit trail across cancel-and-recreate attempts.
+   */
+  retryOf?: Maybe<PaymentLink>;
+  /**
+   * Set when the link was paid but the invoice could not be settled — the money
+   * is with Razorpay and the record needs manual attention.
+   */
+  settlementError?: Maybe<Scalars['String']['output']>;
+  /** The URL to give the patient */
+  shortUrl: Scalars['String']['output'];
+  status: PaymentLinkStatus;
+  updatedAt: Scalars['Timestamp']['output'];
+  version: Scalars['Int']['output'];
+};
+
+/** Channel a payment link was delivered on. */
+export enum PaymentLinkChannel {
+  Email = 'EMAIL',
+  Manual = 'MANUAL',
+  Sms = 'SMS',
+  Whatsapp = 'WHATSAPP'
+}
+
+/** Lifecycle of a Razorpay Payment Link. Mirrors Razorpay's own status values. */
+export enum PaymentLinkStatus {
+  Cancelled = 'CANCELLED',
+  Created = 'CREATED',
+  Expired = 'EXPIRED',
+  Paid = 'PAID',
+  PartiallyPaid = 'PARTIALLY_PAID'
+}
 
 export enum PaymentMode {
   BankTransfer = 'BANK_TRANSFER',
@@ -4531,13 +6046,16 @@ export enum PaymentMode {
   Cod = 'COD',
   Credit = 'CREDIT',
   Emi = 'EMI',
+  MultiMode = 'MULTI_MODE',
   Nach = 'NACH',
   Netbanking = 'NETBANKING',
   Offline = 'OFFLINE',
   Package = 'PACKAGE',
   Paylater = 'PAYLATER',
   Paypal = 'PAYPAL',
+  Pos = 'POS',
   Razorpay = 'RAZORPAY',
+  RazorpayLink = 'RAZORPAY_LINK',
   Token = 'TOKEN',
   Upi = 'UPI',
   UpiQr = 'UPI_QR',
@@ -4561,6 +6079,34 @@ export enum PaymentType {
 export type Payments = {
   __typename?: 'Payments';
   payments: Array<Payment>;
+};
+
+export type PendingDeepLink = {
+  __typename?: 'PendingDeepLink';
+  url: Scalars['String']['output'];
+};
+
+export type PerceivedProgressInput = {
+  value?: InputMaybe<PerceivedProgressRating>;
+};
+
+/**
+ * S&C-only equivalent of GROC — deliberately categorical, not numeric (PRD:
+ * "No numerical score for S&C categories"). Approved wording from the
+ * Session-Feedback-TwoColumn mockup.
+ */
+export enum PerceivedProgressRating {
+  ConfidentInTheProcess = 'CONFIDENT_IN_THE_PROCESS',
+  HappyWithProgress = 'HAPPY_WITH_PROGRESS',
+  MaintainingWell = 'MAINTAINING_WELL',
+  RegressionOrNewConcerns = 'REGRESSION_OR_NEW_CONCERNS',
+  UnsatisfactoryProgress = 'UNSATISFACTORY_PROGRESS',
+  UnsureAboutProgress = 'UNSURE_ABOUT_PROGRESS'
+}
+
+export type PerceivedProgressRecord = {
+  __typename?: 'PerceivedProgressRecord';
+  value?: Maybe<PerceivedProgressRating>;
 };
 
 /** Permission definition associating actions with a resource */
@@ -4666,6 +6212,96 @@ export type PongInput = {
   message: Scalars['String']['input'];
 };
 
+/**
+ * OS / firmware family of the Ezetap POS terminal.
+ * Used to build pushTo.deviceId as "<serial>|ezetap_android" or "|ezetap_ios".
+ */
+export enum PosDeviceOs {
+  Android = 'ANDROID',
+  Ios = 'IOS'
+}
+
+/** Ezetap API environment for the whole organization. */
+export enum PosEnvironment {
+  Demo = 'DEMO',
+  Live = 'LIVE'
+}
+
+/**
+ * Payment mode used on the POS device.
+ * Maps to Ezetap's `mode` field in the Start Pay API request.
+ */
+export enum PosPaymentMode {
+  Card = 'CARD',
+  Cash = 'CASH',
+  Emi = 'EMI',
+  Nb = 'NB',
+  Upi = 'UPI'
+}
+
+/**
+ * A POS transaction record. Created before the Ezetap API is called so every
+ * payment attempt is persisted first, then updated with Ezetap's response.
+ */
+export type PosTransaction = DataRow & {
+  __typename?: 'PosTransaction';
+  _id: Scalars['ObjectID']['output'];
+  advance?: Maybe<Advance>;
+  amount: Scalars['Float']['output'];
+  billingError?: Maybe<Scalars['String']['output']>;
+  /** Raw JSON from the Cancel API call (for audit) */
+  cancelResponse?: Maybe<Scalars['JSON']['output']>;
+  center: Center;
+  createdAt: Scalars['Timestamp']['output'];
+  deviceId: Scalars['String']['output'];
+  errorMessage?: Maybe<Scalars['String']['output']>;
+  externalRefNumber?: Maybe<Scalars['String']['output']>;
+  /** p2pRequestId returned by Ezetap — used for Status / Cancel API calls */
+  ezetapRequestId?: Maybe<Scalars['String']['output']>;
+  /** Final transaction ID assigned by Ezetap after capture */
+  ezetapTxnId?: Maybe<Scalars['String']['output']>;
+  /** Raw status string from the last Ezetap Status API response */
+  ezetapTxnStatus?: Maybe<Scalars['String']['output']>;
+  /** Client-generated key — a repeated call with the same key returns this same record instead of charging again */
+  idempotencyKey?: Maybe<Scalars['String']['output']>;
+  /** Raw JSON from the Start Pay API response (for audit) */
+  initiateResponse?: Maybe<Scalars['JSON']['output']>;
+  invoice?: Maybe<Invoice>;
+  isActive: Scalars['Boolean']['output'];
+  /** True when Ezetap captured the money but billing could not complete — needs manual reconciliation */
+  needsReconciliation?: Maybe<Scalars['Boolean']['output']>;
+  notes?: Maybe<Scalars['String']['output']>;
+  organization: Organization;
+  patient: User;
+  /** Payment record created once the transaction reaches SUCCESS status */
+  payment?: Maybe<Payment>;
+  posPaymentMode: PosPaymentMode;
+  /**
+   * Set when a pending package/advance purchase's Advance was created but its
+   * preferred-timing slot could not be. Non-fatal — the package is still granted.
+   */
+  preferredTimingError?: Maybe<Scalars['String']['output']>;
+  /** Razorpay payment IDs a reviewer dismissed for this transaction on the previous Reconciliation screen — never suggested again */
+  rejectedRazorpayPaymentIds?: Maybe<Array<Scalars['String']['output']>>;
+  /** Prior PosTransaction this one is retrying, if any (audit only) */
+  retryOf?: Maybe<PosTransaction>;
+  status: PosTransactionStatus;
+  /** Raw JSON from the last Status API call (for audit) */
+  statusResponse?: Maybe<Scalars['JSON']['output']>;
+  updatedAt: Scalars['Timestamp']['output'];
+  version: Scalars['Int']['output'];
+};
+
+/** Lifecycle state of a POS (Ezetap) transaction. */
+export enum PosTransactionStatus {
+  Cancelled = 'CANCELLED',
+  Failed = 'FAILED',
+  Initiated = 'INITIATED',
+  Pending = 'PENDING',
+  Success = 'SUCCESS',
+  Timeout = 'TIMEOUT'
+}
+
 export type PositioningSummary = {
   __typename?: 'PositioningSummary';
   additional_data_required?: Maybe<Scalars['String']['output']>;
@@ -4685,6 +6321,7 @@ export type PreferredTimingHistoryItem = {
   _id?: Maybe<Scalars['ObjectID']['output']>;
   centers?: Maybe<Array<Center>>;
   consultant?: Maybe<User>;
+  consultants?: Maybe<Array<User>>;
   createdAt: Scalars['Timestamp']['output'];
   designation?: Maybe<Scalars['String']['output']>;
   endTime: Scalars['Time']['output'];
@@ -4708,8 +6345,10 @@ export type PreferredTimingSlot = DataRow & {
   _id: Scalars['ObjectID']['output'];
   /** Optional preferred centers */
   centers?: Maybe<Array<Center>>;
-  /** Optional preferred consultant */
+  /** Optional preferred consultant (legacy single consultant support) */
   consultant?: Maybe<User>;
+  /** Optional preferred consultants (supports multiple consultant selection) */
+  consultants?: Maybe<Array<User>>;
   createdAt: Scalars['Timestamp']['output'];
   /** Optional designation preference (e.g., "SNC", "Physio") */
   designation?: Maybe<Scalars['String']['output']>;
@@ -4783,6 +6422,22 @@ export type Prognosis = {
   why_not_higher_tier?: Maybe<Scalars['String']['output']>;
 };
 
+/**
+ * Free sessions a patient earned from a redeemed coupon (bonus sessions or
+ * buy-X-get-Y). One entry per redeemed code that still has sessions left.
+ */
+export type PromotionalSession = {
+  __typename?: 'PromotionalSession';
+  code: Scalars['String']['output'];
+  granted: Scalars['Int']['output'];
+  grantedAt?: Maybe<Scalars['DateTime']['output']>;
+  remaining: Scalars['Int']['output'];
+  serviceId?: Maybe<Scalars['ObjectID']['output']>;
+  serviceName?: Maybe<Scalars['String']['output']>;
+  /** The coupon usage that granted these sessions — pass it when invoicing. */
+  usageId: Scalars['ObjectID']['output'];
+};
+
 export type ProvisionalInput = {
   diagnosis?: InputMaybe<Scalars['String']['input']>;
 };
@@ -4814,6 +6469,12 @@ export type Query = {
   /** Get all active sessions for the current user */
   activeSessions: Array<Session>;
   advance: Advance;
+  /**
+   * Latest status for a pending package/advance "Pay by Link" purchase. Asks
+   * Razorpay while still unpaid, and creates the Advance for the first time if
+   * Razorpay already has the money.
+   */
+  advancePaymentWatch?: Maybe<AdvancePaymentWatch>;
   advances: PaginatedAdvances;
   agentReport: AgentReport;
   /**
@@ -4840,6 +6501,8 @@ export type Query = {
   auditLogs: AuditLogPage;
   /** Admin-only: last-24h security event summary (PRD §8.7). */
   auditSecuritySummary: AuditSecuritySummary;
+  campaign?: Maybe<Campaign>;
+  campaigns: Array<Campaign>;
   /** Get centre by id */
   center: Center;
   /** Get centres */
@@ -4857,6 +6520,29 @@ export type Query = {
   checkReportDataFilled: ReportDataStatus;
   /** Get full consent history for a user (audit trail) */
   consentHistory: Array<ConsentRecord>;
+  /**
+   * In-house deferred deep linking (no third-party attribution SDK): returns and
+   * clears whatever short link was most recently sent to this phone number over
+   * WhatsApp, if the app wasn't installed yet when it was sent. Call this once,
+   * right after a fresh login/signup (using the same phone the OTP was verified
+   * for) — null means there was nothing pending.
+   */
+  consumePendingDeepLink?: Maybe<PendingDeepLink>;
+  couponCode?: Maybe<CouponCode>;
+  couponCodeByCode?: Maybe<CouponCode>;
+  couponCodes: Array<CouponCode>;
+  /**
+   * Returns the averaged star rating from the patient's most recent CSAT flow
+   * response (first_session_feedback_form). Averages all numeric 1–5 fields in
+   * flowResponse. Returns null if no CSAT response has been received yet.
+   */
+  csatRating?: Maybe<CsatRatingResult>;
+  /**
+   * Returns the sentAt timestamp of the most recent FIRST_SESSION_FEEDBACK_FORM
+   * WhatsApp message sent to this patient, or null if none has been sent yet.
+   * Used to colour the CSAT icon in the appointments list.
+   */
+  csatSurveySentAt?: Maybe<Scalars['Timestamp']['output']>;
   /** get current session */
   currentSession: AuthenticatedSession;
   /** Get the latest customer info form for a patient */
@@ -4892,6 +6578,11 @@ export type Query = {
   getAllTests: Array<ObjectiveCollectionEntry>;
   getAutomationRule?: Maybe<AutomationRule>;
   getAutomationRules: Array<AutomationRule>;
+  /**
+   * Fetches all available coupons for a patient at a given center/service.
+   * Filters by eligibility, validity dates, and center/service constraints.
+   */
+  getAvailableCoupons: Array<AvailableCoupon>;
   /** Get the total carryover days available for a patient (unredeemed pauses). */
   getCarryoverSummary: CarryoverSummary;
   /** Get center-level availability for consultants */
@@ -4912,6 +6603,10 @@ export type Query = {
   getPauseHistoryForAdvance: Array<PauseHistory>;
   /** Get all pause records for a patient in the current organization. */
   getPauseHistoryForPatient: Array<PauseHistory>;
+  /** Fetch a single POS transaction by its ID */
+  getPosTransaction?: Maybe<PosTransaction>;
+  /** Fetch a single refund payment by its ID */
+  getRefundPayment?: Maybe<RefundPayment>;
   /** Get hardcoded repeat-user slots filtered by breaks/bookings */
   getRepeatUserSlots: Array<ConsultantAvailability>;
   getRule?: Maybe<Rule>;
@@ -4937,6 +6632,13 @@ export type Query = {
   /** Check whether a user has accepted all currently active policy versions */
   hasUserAcceptedPolicies: Scalars['Boolean']['output'];
   invoice: Invoice;
+  /** Payment links raised against an invoice, newest first. */
+  invoicePaymentLinks: Array<PaymentLink>;
+  /**
+   * Latest payment-link status for an invoice. Asks Razorpay when the local
+   * record is still unpaid, and settles the invoice if Razorpay already has the money.
+   */
+  invoicePaymentWatch?: Maybe<InvoicePaymentWatch>;
   invoices: PaginatedInvoices;
   /**
    * Soft check for staff UIs (WhatsApp share, slot pickers).
@@ -4946,6 +6648,16 @@ export type Query = {
   isPatientActionBlocked: Scalars['Boolean']['output'];
   /** Get the most recent consent record for a user */
   latestConsentRecord?: Maybe<ConsentRecord>;
+  /**
+   * List POS transactions with optional filters.
+   * Ordered by createdAt descending.
+   */
+  listPosTransactions: Array<PosTransaction>;
+  /**
+   * List refund payments with optional filters.
+   * Ordered by createdAt descending.
+   */
+  listRefundPayments: Array<RefundPayment>;
   /** Get a specific match by ID */
   match: Match;
   /** Get matches by stance ID or by ID */
@@ -4960,7 +6672,36 @@ export type Query = {
   messageTemplates: Array<MessageTemplate>;
   /** Fetch current account deletion request status for the authenticated user. */
   myAccountDeletionRequest?: Maybe<AccountDeletionRequest>;
+  /**
+   * The signed-in patient's own available coupons across every centre, with
+   * details. The patient is taken from the session, never from the request.
+   */
+  myAvailableCoupons: AvailableCouponsPage;
+  /** Sessions still available to the patient, optionally for one service. */
+  myPromotionalSessions: Array<PromotionalSession>;
+  myReferralCode?: Maybe<CouponCode>;
+  /** Get referral statistics for current patient */
+  myReferralStats: ReferralStats;
+  /** Earned vs available — deliberately two different numbers. */
+  myReferralSummary: ReferralSummary;
+  /** Every referral the current patient has made as the referrer, newest first. */
+  myReferrals: Array<ReferralConversion>;
   newSummaries?: Maybe<Array<NewSummary>>;
+  /**
+   * The patient's most recent NPS score reply (any FOLLOW_UP visit), parsed
+   * from their WhatsApp response. Returns null if they haven't replied to any
+   * NPS request yet. Used by the patient profile's NPS card.
+   */
+  npsRating?: Maybe<NpsRatingResult>;
+  /**
+   * The NPS_SCORE_REQUEST outbound row for this specific FOLLOW_UP appointment,
+   * or null if the NPS icon hasn't been triggered (manually or by the weekly
+   * fallback) for this appointment yet. Scoped to the appointment, not the
+   * patient — a patient can have one NPS request per follow-up visit.
+   */
+  npsScoreRequestStatus?: Maybe<WhatsAppOutboundMessage>;
+  /** Most recent weekly NPS snapshots, newest first. */
+  npsWeeklySnapshots: Array<NpsWeeklySnapshot>;
   /** Get organization by id */
   organization: Organization;
   /** Get all PackageLedger documents for an advance (one per patient). */
@@ -4994,11 +6735,20 @@ export type Query = {
   patientForms: Array<PatientForm>;
   /** Get forms for a patient filtered by type */
   patientFormsByType: Array<PatientForm>;
+  /**
+   * Current package and advance balances for one patient.
+   * Read from the snapshot written with each ledger entry.
+   */
+  patientPackageBalances: Array<PatientPackageBalance>;
   patientPhaseAnalyses?: Maybe<Array<PatientPhaseAnalysis>>;
+  /** Get current patient's referral info (code and URL for sharing) */
+  patientReferralInfo: PatientReferralCode;
   patientStats: PatientStats;
   /** System patient status catalog (labels, priorities, UI flags). */
   patientStatusDefinitions: Array<PatientStatusDefinition>;
   patientSummaries?: Maybe<Array<PatientSummary>>;
+  patientSupportConversations: Array<SupportChatConversation>;
+  patientSupportMessages: Array<SupportChatMessage>;
   /** Get all permissions of the logged in user */
   permissions: Array<Maybe<UserPermissions>>;
   ping: Ping;
@@ -5006,15 +6756,47 @@ export type Query = {
   policyByKey?: Maybe<Policy>;
   /** Get version history for a specific policy key (admin / audit) */
   policyHistory: Array<Policy>;
+  /**
+   * Status the dashboard polls while the POS payment screen is open —
+   * re-checks Ezetap on every call (same live-recheck pattern as
+   * invoicePaymentWatch), not a passive read of the stored status.
+   */
+  posTransactionWatch: PosTransaction;
   /** Get a preferred timing slot by ID */
   preferredTiming: PreferredTimingSlot;
   /** Get all preferred timing slots for a user */
   preferredTimings: Array<PreferredTimingSlot>;
+  /**
+   * Read-only quote for moving a package advance onto a larger package.
+   * Returns allowed: false and a code when the upgrade cannot be done.
+   */
+  previewAdvancePackageUpgrade: PackageUpgradeQuote;
   prognoses?: Maybe<Array<Prognosis>>;
+  /**
+   * Local cache of Razorpay's own payment records (see razorpayPayments
+   * sync — daily cron + manual refresh), instead of calling the Razorpay API
+   * live on every filter. Defaults to the last 30 days.
+   */
+  razorpayPayments: Array<RazorpayPayment>;
+  /** Modal payload for one Reconcile click — pass billingType + billingId, or caseId. */
+  reconciliationContext: ReconciliationContext;
+  /** Reconciliation tab: captured gateway transactions and discrepancies, server-side paginated. */
+  reconciliationQueue: ReconciliationQueuePage;
+  /** Reconciliation status + allowed action for a page of invoices or advances. */
+  reconciliationStatuses: Array<ReconciliationBillingStatus>;
+  /** The four Billing header cards for a centre scope and inclusive date range. */
+  reconciliationSummary: ReconciliationSummary;
   /** Admin-only: full chronological history of one record. */
   recordHistory: Array<AuditLogEntry>;
+  /**
+   * Patients and consultants in this organization, across every center.
+   * The referral picker uses this so a referrer at another center can be chosen.
+   */
+  referralUsers: PaginatedUsers;
   /** Get a report */
   report: Report;
+  /** Fetch this browser's unsaved draft for a report, if any. */
+  reportDraft?: Maybe<ReportDraft>;
   /** Get list of reports */
   reports: Array<Report>;
   /** Get a role by id */
@@ -5025,6 +6807,9 @@ export type Query = {
   rolePermissionsByRole: Array<RolePermission>;
   /** Get all roles */
   roles: Array<Role>;
+  scanMultiBookingSlots: MultiBookingScanResult;
+  /** Open captures a reviewer can pick by hand in the Match / Attach modal. */
+  searchReconciliationCaptures: Array<ReconciliationCaptureSearchResult>;
   /** Search user-timeline reports by service/treatment name, consultant name, or exercise name under plans */
   searchReports: Array<Report>;
   /** Search tests by name */
@@ -5038,6 +6823,11 @@ export type Query = {
    * purchasableOnly is currently ignored (isPurchasable filter disabled).
    * Pass false/true either way — all active services are returned.
    * Re-enable filtering later when sales-only service lists are needed.
+   *
+   * When patientId is provided, filters by isNewUserService using appointment
+   * history (not patient status):
+   * - TOKEN_PAID / PAID / PRE_PAID / VISITED / INVOICE_GENERATED → repeat services
+   * - no appointments, or only BOOKED / CANCELLED / TOKEN_PENDING → new-user services
    */
   services: Array<Service>;
   stats: Stats;
@@ -5046,6 +6836,12 @@ export type Query = {
    * ADMIN always returns canEdit=true for all statuses.
    */
   statusEditPermissions: Array<StatusEditPermission>;
+  supportChatConversation: SupportChatConversationDetails;
+  supportChatConversations: Array<SupportChatConversation>;
+  supportChatConversationsByPatient: Array<SupportChatConversation>;
+  supportChatIdentity: SupportChatIdentity;
+  supportChatUnreadCount: Scalars['Int']['output'];
+  supportChatUnreadCountByPatient: Scalars['Int']['output'];
   /** Get token by ID */
   token: Token;
   /** Get all tokens for centers */
@@ -5064,6 +6860,13 @@ export type Query = {
   valdExerciseMetadata: Array<ValdExerciseMetadata>;
   /** Get all exercise names for a patient */
   valdExerciseNames: Array<Scalars['String']['output']>;
+  /**
+   * Checks a code against live server data — never trusts a discount computed
+   * on the client. Safe to call for an unauthenticated visitor on the booking
+   * site; an invalid code must never block the page (see Mutation.applyCoupon
+   * for the same contract on the write side).
+   */
+  validateCoupon: CouponValidationResult;
   validateOnboardingToken: OnboardingData;
   /** Admin-only: tamper-evidence check over a date range (PRD §6.3). */
   verifyAuditIntegrity: AuditIntegrityResult;
@@ -5080,8 +6883,9 @@ export type Query = {
   whatsappInboundMessages: Array<WhatsAppInboundMessage>;
   /**
    * Inbound-only unread count for the Messages tab badge (per logged-in user —
-   * staff or consultant). Messages with receivedAt after lastOpenedAt.
-   * Returns 0 if this user has never marked messages read for this patient.
+   * staff or consultant).
+   * No read cursor yet → all inbound messages count as unread.
+   * With lastOpenedAt → messages with receivedAt after that cursor.
    */
   whatsappInboundUnreadCount: Scalars['Int']['output'];
   /** Batch unread counts for the patients list dashboard. */
@@ -5100,6 +6904,11 @@ export type QueryAccountDeletionRequestsArgs = {
 
 export type QueryAdvanceArgs = {
   id: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryAdvancePaymentWatchArgs = {
+  paymentLinkId: Scalars['ObjectID']['input'];
 };
 
 
@@ -5156,6 +6965,17 @@ export type QueryAuditLogsArgs = {
 };
 
 
+export type QueryCampaignArgs = {
+  id: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryCampaignsArgs = {
+  filter?: InputMaybe<CampaignFilterInput>;
+  organizationId: Scalars['ObjectID']['input'];
+};
+
+
 export type QueryCenterArgs = {
   id: Scalars['ObjectID']['input'];
 };
@@ -5192,6 +7012,37 @@ export type QueryCheckReportDataFilledArgs = {
 
 export type QueryConsentHistoryArgs = {
   userId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryConsumePendingDeepLinkArgs = {
+  phone: Scalars['String']['input'];
+};
+
+
+export type QueryCouponCodeArgs = {
+  id: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryCouponCodeByCodeArgs = {
+  code: Scalars['String']['input'];
+};
+
+
+export type QueryCouponCodesArgs = {
+  campaignId: Scalars['ObjectID']['input'];
+  filter?: InputMaybe<CouponCodeFilterInput>;
+};
+
+
+export type QueryCsatRatingArgs = {
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryCsatSurveySentAtArgs = {
+  patientId: Scalars['ObjectID']['input'];
 };
 
 
@@ -5280,6 +7131,11 @@ export type QueryGetAutomationRuleArgs = {
 };
 
 
+export type QueryGetAvailableCouponsArgs = {
+  input: GetAvailableCouponsInput;
+};
+
+
 export type QueryGetCarryoverSummaryArgs = {
   patientId: Scalars['ObjectID']['input'];
 };
@@ -5339,6 +7195,16 @@ export type QueryGetPauseHistoryForAdvanceArgs = {
 
 export type QueryGetPauseHistoryForPatientArgs = {
   patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryGetPosTransactionArgs = {
+  posTransactionId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryGetRefundPaymentArgs = {
+  refundPaymentId: Scalars['ObjectID']['input'];
 };
 
 
@@ -5409,6 +7275,16 @@ export type QueryInvoiceArgs = {
 };
 
 
+export type QueryInvoicePaymentLinksArgs = {
+  invoiceId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryInvoicePaymentWatchArgs = {
+  invoiceId: Scalars['ObjectID']['input'];
+};
+
+
 export type QueryInvoicesArgs = {
   filter: InvoiceFilter;
   pagination?: InputMaybe<CursorPaginationInput>;
@@ -5426,6 +7302,24 @@ export type QueryIsPatientActionBlockedArgs = {
 
 export type QueryLatestConsentRecordArgs = {
   userId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryListPosTransactionsArgs = {
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  needsReconciliation?: InputMaybe<Scalars['Boolean']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
+  status?: InputMaybe<PosTransactionStatus>;
+};
+
+
+export type QueryListRefundPaymentsArgs = {
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  limit?: InputMaybe<Scalars['Int']['input']>;
+  offset?: InputMaybe<Scalars['Int']['input']>;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 
@@ -5455,8 +7349,41 @@ export type QueryMessageTemplatesArgs = {
 };
 
 
+export type QueryMyAvailableCouponsArgs = {
+  after?: InputMaybe<Scalars['String']['input']>;
+  first?: InputMaybe<Scalars['Int']['input']>;
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
+
+
+export type QueryMyPromotionalSessionsArgs = {
+  patientId: Scalars['ObjectID']['input'];
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
+
+
+export type QueryMyReferralCodeArgs = {
+  campaignId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
+
+
 export type QueryNewSummariesArgs = {
   patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryNpsRatingArgs = {
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryNpsScoreRequestStatusArgs = {
+  appointmentId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryNpsWeeklySnapshotsArgs = {
+  limit?: InputMaybe<Scalars['Int']['input']>;
 };
 
 
@@ -5546,6 +7473,11 @@ export type QueryPatientFormsByTypeArgs = {
 };
 
 
+export type QueryPatientPackageBalancesArgs = {
+  patientId: Scalars['ObjectID']['input'];
+};
+
+
 export type QueryPatientPhaseAnalysesArgs = {
   patientId: Scalars['ObjectID']['input'];
 };
@@ -5561,6 +7493,11 @@ export type QueryPatientSummariesArgs = {
 };
 
 
+export type QueryPatientSupportMessagesArgs = {
+  conversationId: Scalars['String']['input'];
+};
+
+
 export type QueryPolicyByKeyArgs = {
   key: PolicyKey;
 };
@@ -5568,6 +7505,11 @@ export type QueryPolicyByKeyArgs = {
 
 export type QueryPolicyHistoryArgs = {
   key: PolicyKey;
+};
+
+
+export type QueryPosTransactionWatchArgs = {
+  posTransactionId: Scalars['ObjectID']['input'];
 };
 
 
@@ -5582,8 +7524,56 @@ export type QueryPreferredTimingsArgs = {
 };
 
 
+export type QueryPreviewAdvancePackageUpgradeArgs = {
+  advanceId: Scalars['ObjectID']['input'];
+  newPackageId: Scalars['ObjectID']['input'];
+};
+
+
 export type QueryPrognosesArgs = {
   patientId: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryRazorpayPaymentsArgs = {
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  fromDate?: InputMaybe<Scalars['Timestamp']['input']>;
+  status?: InputMaybe<Scalars['String']['input']>;
+  toDate?: InputMaybe<Scalars['Timestamp']['input']>;
+};
+
+
+export type QueryReconciliationContextArgs = {
+  billingId?: InputMaybe<Scalars['ObjectID']['input']>;
+  billingType?: InputMaybe<ReconciliationBillingType>;
+  caseId?: InputMaybe<Scalars['ObjectID']['input']>;
+};
+
+
+export type QueryReconciliationQueueArgs = {
+  centerIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  fromDate: Scalars['Timestamp']['input'];
+  page?: InputMaybe<Scalars['Int']['input']>;
+  pageSize?: InputMaybe<Scalars['Int']['input']>;
+  scenario?: InputMaybe<Scalars['String']['input']>;
+  search?: InputMaybe<Scalars['String']['input']>;
+  sortField?: InputMaybe<ReconciliationQueueSortField>;
+  sortOrder?: InputMaybe<SortOrder>;
+  status?: InputMaybe<Array<ReconciliationRowStatus>>;
+  toDate: Scalars['Timestamp']['input'];
+};
+
+
+export type QueryReconciliationStatusesArgs = {
+  billingType: ReconciliationBillingType;
+  ids: Array<Scalars['ObjectID']['input']>;
+};
+
+
+export type QueryReconciliationSummaryArgs = {
+  centerIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  fromDate: Scalars['Timestamp']['input'];
+  toDate: Scalars['Timestamp']['input'];
 };
 
 
@@ -5593,8 +7583,22 @@ export type QueryRecordHistoryArgs = {
 };
 
 
+export type QueryReferralUsersArgs = {
+  externalTypes?: InputMaybe<Array<ExternalType>>;
+  pagination?: InputMaybe<CursorPaginationInput>;
+  search?: InputMaybe<Scalars['String']['input']>;
+  userType?: InputMaybe<UserType>;
+};
+
+
 export type QueryReportArgs = {
   id: Scalars['ObjectID']['input'];
+};
+
+
+export type QueryReportDraftArgs = {
+  clientId: Scalars['String']['input'];
+  reportId: Scalars['ObjectID']['input'];
 };
 
 
@@ -5610,6 +7614,20 @@ export type QueryRoleArgs = {
 
 export type QueryRolePermissionsByRoleArgs = {
   role: Scalars['String']['input'];
+};
+
+
+export type QueryScanMultiBookingSlotsArgs = {
+  input: MultiBookingScanInput;
+};
+
+
+export type QuerySearchReconciliationCapturesArgs = {
+  amount?: InputMaybe<Scalars['Float']['input']>;
+  centerIds?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  fromDate: Scalars['Timestamp']['input'];
+  search?: InputMaybe<Scalars['String']['input']>;
+  toDate: Scalars['Timestamp']['input'];
 };
 
 
@@ -5637,6 +7655,7 @@ export type QueryServicePackageArgs = {
 export type QueryServicesArgs = {
   advanceId?: InputMaybe<Scalars['ObjectID']['input']>;
   centerId?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
   purchasableOnly?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
@@ -5648,6 +7667,26 @@ export type QueryStatsArgs = {
 
 export type QueryStatusEditPermissionsArgs = {
   role: Scalars['String']['input'];
+};
+
+
+export type QuerySupportChatConversationArgs = {
+  id: Scalars['String']['input'];
+};
+
+
+export type QuerySupportChatConversationsArgs = {
+  status: Scalars['String']['input'];
+};
+
+
+export type QuerySupportChatConversationsByPatientArgs = {
+  patientId: Scalars['String']['input'];
+};
+
+
+export type QuerySupportChatUnreadCountByPatientArgs = {
+  patientId: Scalars['String']['input'];
 };
 
 
@@ -5695,6 +7734,11 @@ export type QueryValdExerciseArgs = {
 
 export type QueryValdExerciseNamesArgs = {
   stanceId: Scalars['String']['input'];
+};
+
+
+export type QueryValidateCouponArgs = {
+  input: ValidateCouponInput;
 };
 
 
@@ -5759,6 +7803,34 @@ export type RpeRecord = {
   value?: Maybe<Scalars['Int']['output']>;
 };
 
+export type RazorpayPayment = {
+  __typename?: 'RazorpayPayment';
+  _id: Scalars['ObjectID']['output'];
+  amount: Scalars['Float']['output'];
+  center?: Maybe<Center>;
+  contact?: Maybe<Scalars['String']['output']>;
+  currency?: Maybe<Scalars['String']['output']>;
+  email?: Maybe<Scalars['String']['output']>;
+  lastSyncedAt: Scalars['Timestamp']['output'];
+  method?: Maybe<Scalars['String']['output']>;
+  orderId?: Maybe<Scalars['String']['output']>;
+  paymentLinkId?: Maybe<Scalars['String']['output']>;
+  razorpayCreatedAt: Scalars['Timestamp']['output'];
+  razorpayPaymentId: Scalars['String']['output'];
+  rrn?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  tid?: Maybe<Scalars['String']['output']>;
+};
+
+export type RazorpayPaymentSyncResult = {
+  __typename?: 'RazorpayPaymentSyncResult';
+  days: Scalars['Int']['output'];
+  fetched: Scalars['Int']['output'];
+  /** Refresh without a range: the newest-cached-payment watermark it fetched from. */
+  since?: Maybe<Scalars['Timestamp']['output']>;
+  upserted: Scalars['Int']['output'];
+};
+
 export type Receipt = DataRow & {
   __typename?: 'Receipt';
   _id: Scalars['ObjectID']['output'];
@@ -5801,15 +7873,411 @@ export type RecommendationSnapshot = {
   updatedAt?: Maybe<Scalars['Timestamp']['output']>;
 };
 
+/** What the single Reconcile icon opens. Decided by the backend, never inferred by the UI. */
+export enum ReconciliationAction {
+  Attach = 'ATTACH',
+  Investigate = 'INVESTIGATE',
+  Match = 'MATCH',
+  None = 'NONE',
+  Repair = 'REPAIR',
+  ResolveUnmatched = 'RESOLVE_UNMATCHED',
+  View = 'VIEW'
+}
+
+export type ReconciliationActionResult = {
+  __typename?: 'ReconciliationActionResult';
+  caseId: Scalars['ObjectID']['output'];
+  revision: Scalars['Int']['output'];
+  rowStatus: ReconciliationRowStatus;
+  status: Scalars['String']['output'];
+};
+
+export type ReconciliationAllocationLeg = {
+  __typename?: 'ReconciliationAllocationLeg';
+  amount: Scalars['Float']['output'];
+  paymentId: Scalars['String']['output'];
+};
+
+/** Amount breakdown — token adjustment, split legs, outstanding vs capture. */
+export type ReconciliationAmountLeg = {
+  __typename?: 'ReconciliationAmountLeg';
+  amount: Scalars['Float']['output'];
+  label: Scalars['String']['output'];
+  paymentId?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationBillingPayment = {
+  __typename?: 'ReconciliationBillingPayment';
+  amount: Scalars['Float']['output'];
+  channel?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** Captured gateway-rail money not yet linked or matched — what a manual Match may reserve. */
+  matchable: Scalars['Boolean']['output'];
+  mode?: Maybe<Scalars['String']['output']>;
+  paymentId: Scalars['String']['output'];
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  status?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationBillingStatus = {
+  __typename?: 'ReconciliationBillingStatus';
+  action: ReconciliationAction;
+  anchorAt?: Maybe<Scalars['Timestamp']['output']>;
+  billingId: Scalars['ObjectID']['output'];
+  /** No completed scan covers this bill yet — run runReconciliationScan around anchorAt to refresh its suggestion. */
+  needsScan?: Maybe<Scalars['Boolean']['output']>;
+  reason: Scalars['String']['output'];
+  status: ReconciliationRowStatus;
+};
+
+export type ReconciliationBillingSummary = {
+  __typename?: 'ReconciliationBillingSummary';
+  amount: Scalars['Float']['output'];
+  billingId: Scalars['ObjectID']['output'];
+  billingStatus?: Maybe<Scalars['String']['output']>;
+  billingType: ReconciliationBillingType;
+  centerName?: Maybe<Scalars['String']['output']>;
+  channel?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** Sum of this bill's external-money (gateway rail) postings. */
+  freshAmount: Scalars['Float']['output'];
+  item?: Maybe<Scalars['String']['output']>;
+  mode?: Maybe<Scalars['String']['output']>;
+  outstanding?: Maybe<Scalars['Float']['output']>;
+  patientName?: Maybe<Scalars['String']['output']>;
+  payments: Array<ReconciliationBillingPayment>;
+  reference?: Maybe<Scalars['String']['output']>;
+  tokenDiscount?: Maybe<Scalars['Float']['output']>;
+};
+
+export enum ReconciliationBillingType {
+  Advance = 'ADVANCE',
+  Invoice = 'INVOICE'
+}
+
+/** One possible billing record for a captured gateway payment, with its own score and evidence. */
+export type ReconciliationCandidate = {
+  __typename?: 'ReconciliationCandidate';
+  advanceId?: Maybe<Scalars['String']['output']>;
+  amount: Scalars['Float']['output'];
+  /** Signed seconds: gateway capture − appointment end. */
+  appointmentToCaptureSec?: Maybe<Scalars['Int']['output']>;
+  candidateId: Scalars['String']['output'];
+  /** Signed seconds: posting/record time − gateway capture. */
+  captureToPostingSec?: Maybe<Scalars['Int']['output']>;
+  centerId?: Maybe<Scalars['String']['output']>;
+  centerName?: Maybe<Scalars['String']['output']>;
+  channel?: Maybe<Scalars['String']['output']>;
+  confidence: Scalars['String']['output'];
+  evidence: Array<ReconciliationEvidence>;
+  invoiceId?: Maybe<Scalars['String']['output']>;
+  /** EXISTING_PAYMENT, SPLIT, PAYMENT_LINK, POS_TRANSACTION, PENDING_INVOICE or PAID_INVOICE. */
+  kind: Scalars['String']['output'];
+  legs?: Maybe<Array<ReconciliationAmountLeg>>;
+  linkSettlementFailed?: Maybe<Scalars['Boolean']['output']>;
+  mode?: Maybe<Scalars['String']['output']>;
+  note?: Maybe<Scalars['String']['output']>;
+  patientId?: Maybe<Scalars['String']['output']>;
+  patientName?: Maybe<Scalars['String']['output']>;
+  paymentIds: Array<Scalars['String']['output']>;
+  paymentLinkId?: Maybe<Scalars['String']['output']>;
+  /** POS_TRANSACTION only: the terminal confirmed the charge (SUCCESS) but our own billing flow failed afterwards — real captured money, not a failed/cancelled attempt. */
+  posSettlementFailed?: Maybe<Scalars['Boolean']['output']>;
+  posTransactionId?: Maybe<Scalars['String']['output']>;
+  rank: Scalars['Int']['output'];
+  reference?: Maybe<Scalars['String']['output']>;
+  score: Scalars['Int']['output'];
+  /** Outstanding minus the captured amount — what a credit or token has to cover. */
+  shortfall?: Maybe<Scalars['Float']['output']>;
+  sourceType?: Maybe<Scalars['String']['output']>;
+  timeline: Array<ReconciliationTimelineEvent>;
+  title: Scalars['String']['output'];
+};
+
+/** A captured gateway payment that could belong to the bill the modal was opened from. */
+export type ReconciliationCaptureOption = {
+  __typename?: 'ReconciliationCaptureOption';
+  amount: Scalars['Float']['output'];
+  /** This bill as a candidate of that capture — score, evidence, timing. */
+  candidate?: Maybe<ReconciliationCandidate>;
+  caseId: Scalars['ObjectID']['output'];
+  centerName?: Maybe<Scalars['String']['output']>;
+  centerResolution?: Maybe<Scalars['String']['output']>;
+  collectionRail?: Maybe<Scalars['String']['output']>;
+  flags: Array<Scalars['String']['output']>;
+  isTopForCapture: Scalars['Boolean']['output'];
+  method?: Maybe<Scalars['String']['output']>;
+  occurredAt: Scalars['Timestamp']['output'];
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
+  rowStatus: ReconciliationRowStatus;
+  terminalReference?: Maybe<Scalars['String']['output']>;
+  /** Set when the capture's own top suggestion is a different record. */
+  topTitle?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationCaptureSearchResult = {
+  __typename?: 'ReconciliationCaptureSearchResult';
+  amount: Scalars['Float']['output'];
+  caseId: Scalars['ObjectID']['output'];
+  centerName?: Maybe<Scalars['String']['output']>;
+  method?: Maybe<Scalars['String']['output']>;
+  occurredAt: Scalars['Timestamp']['output'];
+  proposedReference?: Maybe<Scalars['String']['output']>;
+  proposedTitle?: Maybe<Scalars['String']['output']>;
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
+  rowStatus: ReconciliationRowStatus;
+};
+
+/** Everything the single Reconcile modal needs, decided server-side. */
+export type ReconciliationContext = {
+  __typename?: 'ReconciliationContext';
+  action: ReconciliationAction;
+  allocations: Array<ReconciliationAllocationLeg>;
+  billCaseId?: Maybe<Scalars['ObjectID']['output']>;
+  billing?: Maybe<ReconciliationBillingSummary>;
+  /** CASE origin: billing records that could own this capture. */
+  candidates: Array<ReconciliationCandidate>;
+  discrepancy?: Maybe<ReconciliationDiscrepancy>;
+  /** Nearby POS attempts the terminal marked failed, with nothing tying them to this capture — shown as plain facts, never scored or selectable. */
+  failedAttempts: Array<ReconciliationFailedAttempt>;
+  gateway?: Maybe<ReconciliationGatewaySummary>;
+  history: Array<ReconciliationHistoryEntry>;
+  localRecords: Array<ReconciliationLocalRecord>;
+  /** BILL origin: captures that could belong to this bill. */
+  options: Array<ReconciliationCaptureOption>;
+  /** BILL when opened from an Invoice/Advance row, CASE from a Reconciliation row. */
+  origin: Scalars['String']['output'];
+  payerHints: Array<ReconciliationPayerHint>;
+  reason?: Maybe<Scalars['String']['output']>;
+  resolution?: Maybe<ReconciliationResolution>;
+  review?: Maybe<ReconciliationReview>;
+  selectedCandidateId?: Maybe<Scalars['String']['output']>;
+  status: ReconciliationRowStatus;
+  subtitle: Scalars['String']['output'];
+  title: Scalars['String']['output'];
+};
+
+export type ReconciliationDiscrepancy = {
+  __typename?: 'ReconciliationDiscrepancy';
+  detail?: Maybe<Scalars['String']['output']>;
+  razorpayAmount?: Maybe<Scalars['Float']['output']>;
+  razorpayStatus?: Maybe<Scalars['String']['output']>;
+  type: Scalars['String']['output'];
+};
+
+export type ReconciliationEvidence = {
+  __typename?: 'ReconciliationEvidence';
+  code: Scalars['String']['output'];
+  detail?: Maybe<Scalars['String']['output']>;
+  points: Scalars['Int']['output'];
+  result: Scalars['String']['output'];
+};
+
+/** A POS attempt the terminal itself marked failed/timed out/cancelled, with nothing tying it to this capture — a plain fact, never scored or selectable. */
+export type ReconciliationFailedAttempt = {
+  __typename?: 'ReconciliationFailedAttempt';
+  amount: Scalars['Float']['output'];
+  createdAt: Scalars['Timestamp']['output'];
+  id: Scalars['String']['output'];
+  mode?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type ReconciliationGatewaySummary = {
+  __typename?: 'ReconciliationGatewaySummary';
+  amount: Scalars['Float']['output'];
+  caseId: Scalars['ObjectID']['output'];
+  centerName?: Maybe<Scalars['String']['output']>;
+  centerResolution?: Maybe<Scalars['String']['output']>;
+  collectionRail?: Maybe<Scalars['String']['output']>;
+  /** POS device transaction time from an Ezetap "EZ…" reference. */
+  deviceAt?: Maybe<Scalars['Timestamp']['output']>;
+  /** POS reference on the payment: our PosTransaction id or Ezetap's "EZ…" reference. */
+  externalRef?: Maybe<Scalars['String']['output']>;
+  flags: Array<Scalars['String']['output']>;
+  method?: Maybe<Scalars['String']['output']>;
+  occurredAt: Scalars['Timestamp']['output'];
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  recordingChannel?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
+  rowStatus: ReconciliationRowStatus;
+  ruleVersion?: Maybe<Scalars['String']['output']>;
+  scenario: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  terminalReference?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationHistoryEntry = {
+  __typename?: 'ReconciliationHistoryEntry';
+  action: Scalars['String']['output'];
+  at: Scalars['Timestamp']['output'];
+  byName?: Maybe<Scalars['String']['output']>;
+  fromStatus?: Maybe<Scalars['String']['output']>;
+  reason?: Maybe<Scalars['String']['output']>;
+  toStatus?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationLocalRecord = {
+  __typename?: 'ReconciliationLocalRecord';
+  amount: Scalars['Float']['output'];
+  channel?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['Timestamp']['output']>;
+  mode?: Maybe<Scalars['String']['output']>;
+  patientId?: Maybe<Scalars['String']['output']>;
+  patientName?: Maybe<Scalars['String']['output']>;
+  recordId: Scalars['String']['output'];
+  recordType: Scalars['String']['output'];
+  sourceId?: Maybe<Scalars['String']['output']>;
+  sourceSeqNo?: Maybe<Scalars['String']['output']>;
+  sourceType?: Maybe<Scalars['String']['output']>;
+  status?: Maybe<Scalars['String']['output']>;
+};
+
+export type ReconciliationPayerHint = {
+  __typename?: 'ReconciliationPayerHint';
+  detail?: Maybe<Scalars['String']['output']>;
+  patientId: Scalars['String']['output'];
+  patientName: Scalars['String']['output'];
+  /** CONTACT, APPOINTMENT, CHECKOUT_NOTES, POS_TRANSACTION, PAYMENT_LINK or LINKED_RECORD — a hint only, never proof. */
+  source: Scalars['String']['output'];
+};
+
+export type ReconciliationQueueItem = {
+  __typename?: 'ReconciliationQueueItem';
+  _id: Scalars['ObjectID']['output'];
+  action: ReconciliationAction;
+  amount: Scalars['Float']['output'];
+  candidateCount: Scalars['Int']['output'];
+  centerName?: Maybe<Scalars['String']['output']>;
+  centerResolution?: Maybe<Scalars['String']['output']>;
+  collectionRail?: Maybe<Scalars['String']['output']>;
+  /** POS device transaction time from an Ezetap "EZ…" reference. */
+  deviceAt?: Maybe<Scalars['Timestamp']['output']>;
+  discrepancyType?: Maybe<Scalars['String']['output']>;
+  flags: Array<Scalars['String']['output']>;
+  gatewayMethod?: Maybe<Scalars['String']['output']>;
+  occurredAt: Scalars['Timestamp']['output'];
+  proposedConfidence?: Maybe<Scalars['String']['output']>;
+  proposedReference?: Maybe<Scalars['String']['output']>;
+  proposedTitle?: Maybe<Scalars['String']['output']>;
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  revision: Scalars['Int']['output'];
+  rowStatus: ReconciliationRowStatus;
+  scenario: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
+export type ReconciliationQueuePage = {
+  __typename?: 'ReconciliationQueuePage';
+  items: Array<ReconciliationQueueItem>;
+  lastScannedAt?: Maybe<Scalars['Timestamp']['output']>;
+  page: Scalars['Int']['output'];
+  pageSize: Scalars['Int']['output'];
+  stale: Scalars['Boolean']['output'];
+  total: Scalars['Int']['output'];
+};
+
+export enum ReconciliationQueueSortField {
+  Amount = 'AMOUNT',
+  CapturedAt = 'CAPTURED_AT',
+  Priority = 'PRIORITY'
+}
+
+export type ReconciliationResolution = {
+  __typename?: 'ReconciliationResolution';
+  action: Scalars['String']['output'];
+  at: Scalars['Timestamp']['output'];
+  byName?: Maybe<Scalars['String']['output']>;
+  note?: Maybe<Scalars['String']['output']>;
+  resultRef?: Maybe<Scalars['String']['output']>;
+};
+
 export type ReconciliationResponse = {
   __typename?: 'ReconciliationResponse';
   message: Scalars['String']['output'];
   success: Scalars['Boolean']['output'];
 };
 
+export type ReconciliationReview = {
+  __typename?: 'ReconciliationReview';
+  candidateId?: Maybe<Scalars['String']['output']>;
+  decidedAt: Scalars['Timestamp']['output'];
+  decidedByName?: Maybe<Scalars['String']['output']>;
+  decision: Scalars['String']['output'];
+  previousStatus?: Maybe<Scalars['String']['output']>;
+  reason: Scalars['String']['output'];
+};
+
+/**
+ * Reconciliation status shown on every Invoice, Advance and Reconciliation row.
+ * VERIFIED — linked directly (POS transaction, payment link, checkout, stored Razorpay id).
+ * SUGGESTED — one suggested match is waiting for review.
+ * APPROVED — a reviewer confirmed the match, or a reconcile action settled it.
+ * INVESTIGATE — several competing suggestions, a conflict, a discrepancy, or nothing found.
+ * NOT_APPLICABLE — no external money to reconcile (package, credit, token, cash, unpaid).
+ */
+export enum ReconciliationRowStatus {
+  Approved = 'APPROVED',
+  Investigate = 'INVESTIGATE',
+  NotApplicable = 'NOT_APPLICABLE',
+  Suggested = 'SUGGESTED',
+  Verified = 'VERIFIED'
+}
+
+export type ReconciliationScanResult = {
+  __typename?: 'ReconciliationScanResult';
+  autoResolved: Scalars['Int']['output'];
+  conflict: Scalars['Int']['output'];
+  created: Scalars['Int']['output'];
+  discrepancies: Scalars['Int']['output'];
+  durationMs: Scalars['Int']['output'];
+  needsReview: Scalars['Int']['output'];
+  proposed: Scalars['Int']['output'];
+  scanned: Scalars['Int']['output'];
+  skippedDecided: Scalars['Int']['output'];
+  unchanged: Scalars['Int']['output'];
+  unmatched: Scalars['Int']['output'];
+  updated: Scalars['Int']['output'];
+};
+
+/** The four Billing header cards. Scoped by centre and date range only — table filters never change them. */
+export type ReconciliationSummary = {
+  __typename?: 'ReconciliationSummary';
+  capturedWithoutBillingCount: Scalars['Int']['output'];
+  capturedWithoutBillingValue: Scalars['Float']['output'];
+  lastScannedAt?: Maybe<Scalars['Timestamp']['output']>;
+  paidBillsWithoutVerifiedCount: Scalars['Int']['output'];
+  paidBillsWithoutVerifiedValue: Scalars['Float']['output'];
+  reconciledCount: Scalars['Int']['output'];
+  reconciledValue: Scalars['Float']['output'];
+  /** True when the last completed scan covering this range is missing or older than 10 minutes. */
+  stale: Scalars['Boolean']['output'];
+  suggestedMatchCount: Scalars['Int']['output'];
+  suggestedMatchValue: Scalars['Float']['output'];
+};
+
+export type ReconciliationTimelineEvent = {
+  __typename?: 'ReconciliationTimelineEvent';
+  at: Scalars['Timestamp']['output'];
+  label: Scalars['String']['output'];
+};
+
 export type RecordConsentInput = {
   platform?: InputMaybe<Scalars['String']['input']>;
   userId: Scalars['ObjectID']['input'];
+};
+
+export type RecordReconciliationNoteInput = {
+  billingId?: InputMaybe<Scalars['ObjectID']['input']>;
+  billingType?: InputMaybe<ReconciliationBillingType>;
+  caseId?: InputMaybe<Scalars['ObjectID']['input']>;
+  /** INVESTIGATE or REPAIR — both only record a note and flag the case (MVP: no auto-fix). */
+  kind: Scalars['String']['input'];
+  /** Finance confirmed it was handled outside this tool. */
+  markResolved?: InputMaybe<Scalars['Boolean']['input']>;
+  note: Scalars['String']['input'];
 };
 
 export enum RecordType {
@@ -5844,6 +8312,7 @@ export type Records = {
   provisionalDiagnosis?: Maybe<ProvisionalRecord>;
   recommendations?: Maybe<Array<Maybe<RecommendationRecord>>>;
   rpe?: Maybe<RpeRecord>;
+  sessionFeedback?: Maybe<SessionFeedback>;
   subjectiveAssessment?: Maybe<SubjectiveRecord>;
   subjectiveGoals?: Maybe<Array<Maybe<SubjectiveGoalRecord>>>;
 };
@@ -5862,6 +8331,7 @@ export type RecordsInput = {
   provisionalDiagnosis?: InputMaybe<ProvisionalInput>;
   recommendations?: InputMaybe<Array<InputMaybe<RecommendationRecordInput>>>;
   rpe?: InputMaybe<RpeInput>;
+  sessionFeedback?: InputMaybe<SessionFeedbackInput>;
   subjectiveAssessment?: InputMaybe<SubjectiveInput>;
   subjectiveGoals?: InputMaybe<Array<InputMaybe<SubjectiveGoalRecordInput>>>;
 };
@@ -5885,6 +8355,32 @@ export type Referral = {
   name?: Maybe<Scalars['String']['output']>;
   type: ReferralType;
   user?: Maybe<Scalars['ObjectID']['output']>;
+};
+
+/** Patient-facing "My Referrals" status — a display read of the lifecycle, not a DB enum. */
+export enum ReferralAppStatus {
+  Accepted = 'ACCEPTED',
+  AwaitingPayment = 'AWAITING_PAYMENT',
+  Booked = 'BOOKED',
+  Cancelled = 'CANCELLED',
+  Completed = 'COMPLETED',
+  Credited = 'CREDITED',
+  Ineligible = 'INELIGIBLE'
+}
+
+export type ReferralConversion = {
+  __typename?: 'ReferralConversion';
+  campaignId: Scalars['ObjectID']['output'];
+  completedAt?: Maybe<Scalars['DateTime']['output']>;
+  createdAt: Scalars['DateTime']['output'];
+  creditedAt?: Maybe<Scalars['DateTime']['output']>;
+  paidAt?: Maybe<Scalars['DateTime']['output']>;
+  /** Masked — first name + last initial. Never the referee's full details. */
+  refereeName?: Maybe<Scalars['String']['output']>;
+  /** Referee's phone number */
+  refereePhone?: Maybe<Scalars['String']['output']>;
+  status: ReferralAppStatus;
+  usageId: Scalars['ObjectID']['output'];
 };
 
 /** Referral Form S&C content */
@@ -5919,11 +8415,38 @@ export type ReferralInput = {
   user?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
+export type ReferralStats = {
+  __typename?: 'ReferralStats';
+  /** Number of completed referrals with paid visits */
+  completed: Scalars['Int']['output'];
+  /** Number of pending referrals */
+  pending: Scalars['Int']['output'];
+  /** Number of referrals sent */
+  referred: Scalars['Int']['output'];
+  /** Total credits earned from referrals */
+  totalCreditsEarned: Scalars['Float']['output'];
+};
+
+export type ReferralSummary = {
+  __typename?: 'ReferralSummary';
+  /** The real current wallet balance, in paise — a different number from earned. */
+  availablePaise: Scalars['Float']['output'];
+  /** Lifetime sum of posted (credited) reward events, in paise. */
+  earnedPaise: Scalars['Float']['output'];
+};
+
 export enum ReferralType {
+  Academics = 'ACADEMICS',
   Consultant = 'CONSULTANT',
+  Corporate = 'CORPORATE',
   Doctor = 'DOCTOR',
+  External = 'EXTERNAL',
+  GymTrainer = 'GYM_TRAINER',
+  Influencer = 'INFLUENCER',
   Other = 'OTHER',
-  Patient = 'PATIENT'
+  Partnership = 'PARTNERSHIP',
+  Patient = 'PATIENT',
+  RunClub = 'RUN_CLUB'
 }
 
 export type RefreshResult = {
@@ -5934,7 +8457,34 @@ export type RefreshResult = {
   patientsProcessed: Scalars['Int']['output'];
 };
 
+/**
+ * A refund payment record — identical shape to Payment, stored in its own
+ * `refundPayments` collection instead of `payments` so refunds don't mix with
+ * regular payment records.
+ */
+export type RefundPayment = DataRow & {
+  __typename?: 'RefundPayment';
+  _id: Scalars['ObjectID']['output'];
+  amount: Scalars['Float']['output'];
+  center: Center;
+  createdAt: Scalars['Timestamp']['output'];
+  isActive: Scalars['Boolean']['output'];
+  mode: PaymentMode;
+  notes?: Maybe<Scalars['String']['output']>;
+  organization: Organization;
+  patient: User;
+  razorpayPaymentId?: Maybe<Scalars['String']['output']>;
+  source: Source;
+  status: PaymentStatus;
+  subSource?: Maybe<SubSource>;
+  transactionId?: Maybe<Scalars['String']['output']>;
+  type: PaymentType;
+  updatedAt: Scalars['Timestamp']['output'];
+  version: Scalars['Int']['output'];
+};
+
 export type RegisterDeviceTokenInput = {
+  appVersion?: InputMaybe<Scalars['String']['input']>;
   centerId: Scalars['ObjectID']['input'];
   deviceId: Scalars['String']['input'];
   platform: PushPlatform;
@@ -5943,7 +8493,8 @@ export type RegisterDeviceTokenInput = {
 
 export type RegistrationOtpVerification = {
   __typename?: 'RegistrationOTPVerification';
-  email: Scalars['String']['output'];
+  email?: Maybe<Scalars['String']['output']>;
+  phone?: Maybe<Scalars['String']['output']>;
   /** Unix epoch (ms) at which the postVerifyToken expires. */
   postVerifyExpiresAt: Scalars['Timestamp']['output'];
   /**
@@ -5953,6 +8504,25 @@ export type RegistrationOtpVerification = {
   postVerifyToken: Scalars['String']['output'];
   verified: Scalars['Boolean']['output'];
 };
+
+/**
+ * Why a code was rejected — surfaced to the booking widget so it can show a
+ * specific, honest reason instead of a generic "invalid code".
+ */
+export enum RejectReason {
+  AlreadyRedeemed = 'ALREADY_REDEEMED',
+  AlreadyReserved = 'ALREADY_RESERVED',
+  CampaignInactive = 'CAMPAIGN_INACTIVE',
+  CapExhausted = 'CAP_EXHAUSTED',
+  CodeInactive = 'CODE_INACTIVE',
+  OutsideValidity = 'OUTSIDE_VALIDITY',
+  PatientIneligible = 'PATIENT_INELIGIBLE',
+  SelfReferral = 'SELF_REFERRAL',
+  StackingConflict = 'STACKING_CONFLICT',
+  UnknownCode = 'UNKNOWN_CODE',
+  WrongCenter = 'WRONG_CENTER',
+  WrongService = 'WRONG_SERVICE'
+}
 
 export type RepeatUserSlotsInput = {
   centerId: Scalars['ObjectID']['input'];
@@ -5989,6 +8559,26 @@ export type ReportDataStatus = {
   missingSections: Array<Scalars['String']['output']>;
 };
 
+/**
+ * Server-side draft of a clinical report form (first assessment or follow-up).
+ * One draft per report per browser. `clientId` is the id that browser keeps in
+ * localStorage, so people on the same account and different laptops do not share
+ * a draft. Reading and writing still require a signed-in clinician.
+ */
+export type ReportDraft = {
+  __typename?: 'ReportDraft';
+  _id: Scalars['ObjectID']['output'];
+  /** Browser id from localStorage. Drafts are loaded and saved with this id. */
+  clientId: Scalars['String']['output'];
+  createdAt: Scalars['Timestamp']['output'];
+  formSource?: Maybe<Scalars['String']['output']>;
+  patientId?: Maybe<Scalars['ObjectID']['output']>;
+  /** RecordsInput-shaped JSON blob matching NewReportForm state. */
+  payload: Scalars['JSON']['output'];
+  reportId: Scalars['ObjectID']['output'];
+  updatedAt: Scalars['Timestamp']['output'];
+};
+
 export type ResetPasswordInput = {
   newPassword: Scalars['String']['input'];
   phone: Scalars['String']['input'];
@@ -6011,10 +8601,24 @@ export enum ResistanceLevel {
   Moderate = 'MODERATE'
 }
 
+export type ResolveUnmatchedCaptureInput = {
+  caseId: Scalars['ObjectID']['input'];
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  date?: InputMaybe<Scalars['Timestamp']['input']>;
+  expectedRevision?: InputMaybe<Scalars['Int']['input']>;
+  idempotencyKey?: InputMaybe<Scalars['String']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
+  reason: Scalars['String']['input'];
+  /** CREATE_ADVANCE or KEEP_UNRESOLVED. Creating an invoice happens in the invoice form, then attachReconciliationCapture. */
+  resolution: Scalars['String']['input'];
+};
+
 export enum Resource {
   Advance = 'ADVANCE',
   Appointment = 'APPOINTMENT',
   Availability = 'AVAILABILITY',
+  Campaign = 'CAMPAIGN',
   Consultant = 'CONSULTANT',
   Dashboard = 'DASHBOARD',
   Inventory = 'INVENTORY',
@@ -6030,6 +8634,8 @@ export enum Resource {
   PatientVald = 'PATIENT_VALD',
   Payment = 'PAYMENT',
   Prescription = 'PRESCRIPTION',
+  Reconciliation = 'RECONCILIATION',
+  ReconciliationEngine = 'RECONCILIATION_ENGINE',
   Report = 'REPORT',
   Settings = 'SETTINGS',
   Staff = 'STAFF',
@@ -6070,12 +8676,16 @@ export type Rule = {
   conditions: Scalars['JSON']['output'];
   createdAt: Scalars['Timestamp']['output'];
   description: Scalars['String']['output'];
+  /** Last IST day this rule raises new alerts (inclusive). Alerts raised earlier stay until resolved. */
+  endDate?: Maybe<Scalars['Timestamp']['output']>;
   isActive: Scalars['Boolean']['output'];
   priority: Scalars['Int']['output'];
   relatedTab?: Maybe<Scalars['String']['output']>;
   ruleName: Scalars['String']['output'];
   seqNo: Scalars['String']['output'];
   severity: RuleSeverity;
+  /** First IST day this rule raises new alerts (inclusive). Null = no start limit. */
+  startDate?: Maybe<Scalars['Timestamp']['output']>;
   updatedAt: Scalars['Timestamp']['output'];
 };
 
@@ -6230,6 +8840,25 @@ export type Session = DataRow & {
   version: Scalars['Int']['output'];
 };
 
+/**
+ * Staff-recorded session feedback (weekly-feedback-completion PRD). NPRS is
+ * required for Physio, optional for S&C; GROC is Physio-only; Perceived
+ * Progress is S&C-only — enforced by the rule-engine per the report's
+ * consultant designation, not by this schema.
+ */
+export type SessionFeedback = {
+  __typename?: 'SessionFeedback';
+  groc?: Maybe<GrocRecord>;
+  nprs?: Maybe<NprsRecord>;
+  perceivedProgress?: Maybe<PerceivedProgressRecord>;
+};
+
+export type SessionFeedbackInput = {
+  groc?: InputMaybe<GrocInput>;
+  nprs?: InputMaybe<NprsInput>;
+  perceivedProgress?: InputMaybe<PerceivedProgressInput>;
+};
+
 export enum SessionFrequency {
   Daily = 'DAILY',
   Monthly = 'MONTHLY',
@@ -6260,7 +8889,7 @@ export enum SessionTransactionType {
   Cancel = 'CANCEL',
   /** Sessions granted — package purchased or allocation updated */
   Credit = 'CREDIT',
-  /** Session consumed — invoice paid via this package */
+  /** Sessions consumed — invoice quantity paid via this package */
   Debit = 'DEBIT'
 }
 
@@ -6275,6 +8904,19 @@ export enum SessionType {
   SportsMassageTherapy = 'SPORTS_MASSAGE_THERAPY',
   StrengthAndConditioning = 'STRENGTH_AND_CONDITIONING'
 }
+
+export type ShareLink = {
+  __typename?: 'ShareLink';
+  /** Channel the link is for (whatsapp, sms, instagram, facebook) */
+  channel: Scalars['String']['output'];
+  code: Scalars['String']['output'];
+  /** Timestamp when link was created */
+  createdAt: Scalars['DateTime']['output'];
+  /** Full URL with UTM parameters */
+  fullUrl: Scalars['String']['output'];
+  /** Shortened URL for sharing */
+  shortUrl: Scalars['String']['output'];
+};
 
 export type ShortLink = {
   __typename?: 'ShortLink';
@@ -6414,10 +9056,72 @@ export type SubjectiveRecord = {
   assessment?: Maybe<Scalars['String']['output']>;
 };
 
+export type SubmitUserFeedbackInput = {
+  appointmentId?: InputMaybe<Scalars['String']['input']>;
+  message: Scalars['String']['input'];
+  userEmail?: InputMaybe<Scalars['String']['input']>;
+  userName?: InputMaybe<Scalars['String']['input']>;
+  userPhone?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type Subscription = {
   __typename?: 'Subscription';
+  /** Fires when a pending package/advance payment link is marked paid. */
+  advancePaymentUpdated: AdvancePaymentWatch;
   alertUpdated: PatientAlert;
+  /** Fires when a payment link for this invoice is marked paid. */
+  invoicePaymentUpdated: InvoicePaymentWatch;
 };
+
+
+export type SubscriptionAdvancePaymentUpdatedArgs = {
+  paymentLinkId: Scalars['ObjectID']['input'];
+};
+
+
+export type SubscriptionInvoicePaymentUpdatedArgs = {
+  invoiceId: Scalars['ObjectID']['input'];
+};
+
+export type SupportChatConversation = {
+  __typename?: 'SupportChatConversation';
+  assigneeName?: Maybe<Scalars['String']['output']>;
+  contactName: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  lastMessage: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+  unreadCount: Scalars['Int']['output'];
+  updatedAt: Scalars['String']['output'];
+};
+
+export type SupportChatConversationDetails = {
+  __typename?: 'SupportChatConversationDetails';
+  conversation: SupportChatConversation;
+  messages: Array<SupportChatMessage>;
+};
+
+export type SupportChatIdentity = {
+  __typename?: 'SupportChatIdentity';
+  baseUrl: Scalars['String']['output'];
+  contactIdentifier: Scalars['String']['output'];
+  identifierHash: Scalars['String']['output'];
+  inboxIdentifier: Scalars['String']['output'];
+  name: Scalars['String']['output'];
+};
+
+export type SupportChatMessage = {
+  __typename?: 'SupportChatMessage';
+  content: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  id: Scalars['String']['output'];
+  senderName: Scalars['String']['output'];
+  senderType: Scalars['String']['output'];
+};
+
+export enum TestCategory {
+  Clinical = 'CLINICAL',
+  MobilityFlexibility = 'MOBILITY_FLEXIBILITY'
+}
 
 export type TimeSlot = {
   __typename?: 'TimeSlot';
@@ -6510,6 +9214,7 @@ export type UpdateAppointmentInput = {
   medium?: InputMaybe<AppointmentMedium>;
   meetingLink?: InputMaybe<Scalars['String']['input']>;
   notes?: InputMaybe<Scalars['String']['input']>;
+  promotion?: InputMaybe<AppointmentPromotionInput>;
   rescheduledFrom?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   rescheduledTo?: InputMaybe<Scalars['ObjectID']['input']>;
   status?: InputMaybe<AppointmentStatus>;
@@ -6533,13 +9238,39 @@ export type UpdateAvailabilityEventInput = {
   startTime?: InputMaybe<Scalars['Time']['input']>;
 };
 
+export type UpdateCampaignInput = {
+  benefit?: InputMaybe<Scalars['JSON']['input']>;
+  centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  communication?: InputMaybe<CampaignCommunicationInput>;
+  description?: InputMaybe<Scalars['String']['input']>;
+  distribution?: InputMaybe<CampaignDistributionInput>;
+  eligibility?: InputMaybe<CampaignEligibilityInput>;
+  endDate?: InputMaybe<Scalars['DateTime']['input']>;
+  excludedServices?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  limits?: InputMaybe<CampaignLimitsInput>;
+  mechanism?: InputMaybe<BenefitMechanism>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  objective?: InputMaybe<CampaignObjective>;
+  partnerNotes?: InputMaybe<Scalars['String']['input']>;
+  services?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
+  slug?: InputMaybe<Scalars['String']['input']>;
+  stackingAllowed?: InputMaybe<Scalars['Boolean']['input']>;
+  startDate?: InputMaybe<Scalars['DateTime']['input']>;
+  termsAndConditions?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type UpdateCenterInput = {
   address?: InputMaybe<AddressInput>;
   email?: InputMaybe<Scalars['String']['input']>;
+  googleReviewLink?: InputMaybe<Scalars['URL']['input']>;
   isOnline?: InputMaybe<Scalars['Boolean']['input']>;
   location?: InputMaybe<Scalars['URL']['input']>;
   name?: InputMaybe<Scalars['String']['input']>;
   phone: Scalars['String']['input'];
+  posDeviceId?: InputMaybe<Scalars['String']['input']>;
+  posDeviceOs?: InputMaybe<PosDeviceOs>;
+  posTerminalId?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type UpdateConsultantInput = {
@@ -6574,6 +9305,8 @@ export type UpdateExternalUserInput = {
   centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   city?: InputMaybe<Scalars['String']['input']>;
   dob?: InputMaybe<Scalars['Timestamp']['input']>;
+  doctorId?: InputMaybe<Scalars['ObjectID']['input']>;
+  doctorName?: InputMaybe<Scalars['String']['input']>;
   email?: InputMaybe<Scalars['String']['input']>;
   externalType?: InputMaybe<ExternalType>;
   firstName?: InputMaybe<Scalars['String']['input']>;
@@ -6638,6 +9371,10 @@ export type UpdateOrganizationInput = {
   gstNumber?: InputMaybe<Scalars['String']['input']>;
   logo?: InputMaybe<Scalars['URL']['input']>;
   panNumber?: InputMaybe<Scalars['String']['input']>;
+  posAppKey?: InputMaybe<Scalars['String']['input']>;
+  posEnvironment?: InputMaybe<PosEnvironment>;
+  posOrgCode?: InputMaybe<Scalars['String']['input']>;
+  posUsername?: InputMaybe<Scalars['String']['input']>;
   socialLinks?: InputMaybe<Array<InputMaybe<Scalars['URL']['input']>>>;
 };
 
@@ -6695,8 +9432,10 @@ export type UpdatePatientFormInput = {
 export type UpdatePreferredTimingInput = {
   /** Optional preferred center IDs */
   centers?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
-  /** Optional preferred consultant ID */
+  /** Optional preferred consultant ID (legacy single consultant support) */
   consultant?: InputMaybe<Scalars['ObjectID']['input']>;
+  /** Optional preferred consultant IDs (supports multiple consultant selection) */
+  consultants?: InputMaybe<Array<Scalars['ObjectID']['input']>>;
   /** Optional designation preference (e.g., "SNC", "Physio") */
   designation?: InputMaybe<Scalars['String']['input']>;
   /** End time in HHMM format (e.g., 900 for 9:00 AM) */
@@ -6729,11 +9468,15 @@ export type UpdateRuleInput = {
   appliedAfterDate?: InputMaybe<Scalars['Timestamp']['input']>;
   conditions?: InputMaybe<Scalars['JSON']['input']>;
   description?: InputMaybe<Scalars['String']['input']>;
+  /** Last IST day this rule raises new alerts (inclusive). Alerts raised earlier stay until resolved. */
+  endDate?: InputMaybe<Scalars['Timestamp']['input']>;
   isActive?: InputMaybe<Scalars['Boolean']['input']>;
   priority?: InputMaybe<Scalars['Int']['input']>;
   relatedTab?: InputMaybe<Scalars['String']['input']>;
   ruleName?: InputMaybe<Scalars['String']['input']>;
   severity?: InputMaybe<RuleSeverity>;
+  /** First IST day this rule raises new alerts (inclusive). Null = no start limit. */
+  startDate?: InputMaybe<Scalars['Timestamp']['input']>;
 };
 
 export type UpdateServiceInput = {
@@ -6769,6 +9512,17 @@ export type UpdateTokenInput = {
   validityDays?: InputMaybe<Scalars['Int']['input']>;
 };
 
+export type UpgradeAdvancePackageInput = {
+  newPackageId: Scalars['ObjectID']['input'];
+  payment?: InputMaybe<UpgradeAdvancePackagePaymentInput>;
+};
+
+export type UpgradeAdvancePackagePaymentInput = {
+  amount: Scalars['Float']['input'];
+  mode: PaymentMode;
+  transactionId?: InputMaybe<Scalars['String']['input']>;
+};
+
 export type UpsertMatchInput = {
   associatedOutputId?: InputMaybe<Array<Scalars['String']['input']>>;
   associatedRunscribeId?: InputMaybe<Array<Scalars['String']['input']>>;
@@ -6784,6 +9538,19 @@ export type UpsertMatchInput = {
   valdFullName?: InputMaybe<Scalars['String']['input']>;
   valdSyncId?: InputMaybe<Scalars['String']['input']>;
 };
+
+/** On `coupon_usages.status` — the usage lifecycle (capture through reward). */
+export enum UsageStatus {
+  Applied = 'APPLIED',
+  Cancelled = 'CANCELLED',
+  Captured = 'CAPTURED',
+  Expired = 'EXPIRED',
+  Ineligible = 'INELIGIBLE',
+  Redeemed = 'REDEEMED',
+  Released = 'RELEASED',
+  Reversed = 'REVERSED',
+  Rewarded = 'REWARDED'
+}
 
 export type User = DataRow & {
   __typename?: 'User';
@@ -6810,6 +9577,8 @@ export type UserFlag = {
   _id: Scalars['ObjectID']['output'];
   createdAt: Scalars['Timestamp']['output'];
   description: Scalars['String']['output'];
+  /** Consultant designation(s) this flag is about (e.g. Physiotherapist, SNC_Coach). Empty when not tied to sessions. */
+  designations?: Maybe<Array<Scalars['String']['output']>>;
   metadata?: Maybe<Scalars['JSON']['output']>;
   priority: Scalars['Int']['output'];
   relatedTab?: Maybe<Scalars['String']['output']>;
@@ -6865,6 +9634,7 @@ export type ValdData = {
   _id: Scalars['ObjectID']['output'];
   createdAt: Scalars['Timestamp']['output'];
   dynamo?: Maybe<Scalars['JSON']['output']>;
+  exercise_count: Scalars['Int']['output'];
   forceDeck?: Maybe<Scalars['JSON']['output']>;
   forceFrame?: Maybe<Scalars['JSON']['output']>;
   is_dynamo: Scalars['Boolean']['output'];
@@ -6891,8 +9661,10 @@ export type ValdExerciseData = {
   __typename?: 'ValdExerciseData';
   data: Scalars['JSON']['output'];
   graph: Scalars['JSON']['output'];
-  sessionDate: Scalars['String']['output'];
-  sessionDates: Array<Scalars['String']['output']>;
+  /** Canonical post-sync stamp (dev schema). */
+  sessionDate?: Maybe<Scalars['String']['output']>;
+  /** Legacy multi-session list; prefer sessionDate when present. */
+  sessionDates?: Maybe<Array<Scalars['String']['output']>>;
 };
 
 export type ValdExerciseGraphData = {
@@ -6915,6 +9687,8 @@ export type ValdExerciseGraphData = {
 
 export type ValdExerciseMetadata = {
   __typename?: 'ValdExerciseMetadata';
+  /** Short name for the patient app. Staff views keep displayName. */
+  appDisplayName?: Maybe<Scalars['String']['output']>;
   bodyPart?: Maybe<Scalars['String']['output']>;
   category?: Maybe<Scalars['String']['output']>;
   description?: Maybe<Scalars['String']['output']>;
@@ -6936,6 +9710,16 @@ export type ValdExerciseMetricData = {
   asym?: Maybe<ValdExerciseMetric>;
   left?: Maybe<ValdExerciseMetric>;
   right?: Maybe<ValdExerciseMetric>;
+};
+
+export type ValidateCouponInput = {
+  appointmentId?: InputMaybe<Scalars['ObjectID']['input']>;
+  centerId?: InputMaybe<Scalars['ObjectID']['input']>;
+  code: Scalars['String']['input'];
+  /** Price of the eligible line, in paise — used to compute the quote. */
+  invoiceAmountPaise?: InputMaybe<Scalars['Float']['input']>;
+  patientId?: InputMaybe<Scalars['ObjectID']['input']>;
+  serviceId?: InputMaybe<Scalars['ObjectID']['input']>;
 };
 
 export type VerifyEmailChangeInput = {
@@ -7085,6 +9869,8 @@ export type WebTrackingData = {
   utmMedium?: Maybe<Scalars['String']['output']>;
   /** UTM network */
   utmNetwork?: Maybe<Scalars['String']['output']>;
+  /** Last Stance page before this booking, e.g. "/" or "/services". */
+  utmReferer?: Maybe<Scalars['String']['output']>;
   /** UTM source */
   utmSource?: Maybe<Scalars['String']['output']>;
   /** UTM term */
@@ -7113,6 +9899,8 @@ export type WebTrackingInput = {
   utmMatchtype?: InputMaybe<Scalars['String']['input']>;
   utmMedium?: InputMaybe<Scalars['String']['input']>;
   utmNetwork?: InputMaybe<Scalars['String']['input']>;
+  /** Last Stance page before this booking, e.g. "/" or "/services". */
+  utmReferer?: InputMaybe<Scalars['String']['input']>;
   utmSource?: InputMaybe<Scalars['String']['input']>;
   utmTerm?: InputMaybe<Scalars['String']['input']>;
 };
@@ -7211,10 +9999,14 @@ export type WhatsAppOutboundMessage = {
   sentAt: Scalars['Timestamp']['output'];
   /** Human-readable IST send time, e.g. "11 Sep 2026, 01:05:30 pm IST"  */
   sentAtIst: Scalars['String']['output'];
+  /** 'API' = we initiated the send. 'CAMPAIGN' = Interakt's own campaign/workflow engine sent it. */
+  source: Scalars['String']['output'];
   /** Current delivery status */
   status: Scalars['String']['output'];
   /** Interakt template name, e.g. retention_day0_v1 */
   templateName: Scalars['String']['output'];
+  /** Staff/consultant who manually triggered this send, if any (e.g. clicked the NPS/CSAT icon). */
+  triggeredBy?: Maybe<Scalars['ObjectID']['output']>;
   updatedAt: Scalars['Timestamp']['output'];
 };
 

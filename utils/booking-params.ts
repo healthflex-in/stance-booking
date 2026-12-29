@@ -27,6 +27,8 @@ export interface BookingParams {
   treatmentDuration?: string; // Minutes as string
   assessmentType?: string;    // "in-person" | "online"
   isNewUserService?: string;  // "true" | "false"
+  // ── Referral Code (from stance.app or shared links) ────
+  ref?: string;               // Referral code (e.g., STANCE-N9T29F)
   // ── Web attribution (forwarded from stance-health via buildTrackedUrl) ────
   anonymous_id?: string;      // Stance permanent visitor ID
   session_id?: string;        // 30-min session ID
@@ -51,6 +53,8 @@ export const RECOGNIZED_KEYS: (keyof BookingParams)[] = [
   'treatmentDuration',
   'assessmentType',
   'isNewUserService',
+  // referral
+  'ref',
   // web attribution
   'anonymous_id',
   'session_id',
@@ -106,6 +110,31 @@ export function storeBookingParamsInSession(params: BookingParams): void {
   captureUTMParams();
 }
 
+
+/**
+ * Landing on the booking home without ?ref= / ?coupon= starts a fresh booking:
+ * forget the code from an earlier visit so it isn't pre-filled on the payment page.
+ * Both stores must be cleared — tab storage, and localStorage "stance_tracking",
+ * which the payment pages read and which otherwise survives across visits.
+ */
+export function clearReferralParamsIfAbsent(searchParams: URLSearchParams): void {
+  if (typeof window === 'undefined') return;
+  const keys = (['ref', 'coupon'] as const).filter((key) => !searchParams.get(key));
+  if (keys.length === 0) return;
+
+  try {
+    for (const key of keys) tabStorage.removeItem(key);
+  } catch { /* storage unavailable */ }
+
+  try {
+    const raw = window.localStorage.getItem('stance_tracking');
+    if (!raw) return;
+    const tracking = JSON.parse(raw) as Record<string, string>;
+    if (!keys.some((key) => key in tracking)) return;
+    for (const key of keys) delete tracking[key];
+    window.localStorage.setItem('stance_tracking', JSON.stringify(tracking));
+  } catch { /* storage unavailable or corrupt */ }
+}
 
 const UTM_KEYS = [
   'utm_source', 'utm_medium', 'utm_campaign', 'utm_id',
@@ -253,12 +282,83 @@ export function isParamFromUrl(paramKey: keyof BookingParams): boolean {
   try {
     const paramsSource = tabStorage.getItem('paramsSource');
     const paramValue = tabStorage.getItem(paramKey);
-    
+
     // Only lock if:
     // 1. The param exists in tab storage
     // 2. The paramsSource flag is set to 'url'
     return paramsSource === 'url' && paramValue !== null && paramValue !== '';
   } catch {
     return false;
+  }
+}
+
+/**
+ * Builds a query string from stored booking params to preserve across navigation.
+ * This is used to append params to internal navigation links so they're preserved
+ * as the user navigates through the booking flow.
+ *
+ * Example: returns "?ref=STANCE-N9T29F&anonymous_id=123..." if those params are stored.
+ */
+export function getBookingParamsQueryString(): string {
+  if (typeof window === 'undefined') return '';
+
+  try {
+    const params = getBookingParamsFromSession();
+    if (Object.keys(params).length === 0) return '';
+
+    const parts: string[] = [];
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        parts.push(`${key}=${encodeURIComponent(value)}`);
+      }
+    }
+
+    return parts.length > 0 ? `?${parts.join('&')}` : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Appends stored booking params to a URL path.
+ * Preserves existing query params and adds/merges booking params.
+ *
+ * Example:
+ *   appendBookingParams('/stance-health/offline/new')
+ *   => '/stance-health/offline/new?ref=STANCE-N9T29F&anonymous_id=123...'
+ */
+export function appendBookingParams(path: string): string {
+  if (typeof window === 'undefined') return path;
+
+  try {
+    const params = getBookingParamsFromSession();
+    console.log('[appendBookingParams] Input path:', path);
+    console.log('[appendBookingParams] Stored params:', params);
+
+    if (Object.keys(params).length === 0) {
+      console.log('[appendBookingParams] No params to append, returning original path');
+      return path;
+    }
+
+    // Parse the path to extract existing query string
+    const [basePath, existingQuery] = path.split('?');
+    const urlParams = new URLSearchParams(existingQuery || '');
+
+    // Add booking params (don't override existing)
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        if (!urlParams.has(key)) {
+          urlParams.set(key, value);
+        }
+      }
+    }
+
+    const queryString = urlParams.toString();
+    const result = queryString ? `${basePath}?${queryString}` : basePath;
+    console.log('[appendBookingParams] Output path:', result);
+    return result;
+  } catch (error) {
+    console.error('[appendBookingParams] Error:', error);
+    return path;
   }
 }

@@ -2689,3 +2689,119 @@ export const PURCHASE_TOKEN = gql`
 `;
 
 
+
+// ─── Coupon Engine ──────────────────────────────────────────────────────────
+// Preview-only check against live server data. Safe to call for an
+// unauthenticated visitor; never trusts a discount computed on the client.
+export const VALIDATE_COUPON = gql`
+  query ValidateCoupon($input: ValidateCouponInput!) {
+    validateCoupon(input: $input) {
+      valid
+      rejectReason
+      message
+      quote {
+        mechanism
+        discountPaise
+        originalPaise
+        netPaise
+        benefitSummary
+      }
+      communication {
+        preApplicationMessage
+        postApplicationMessage
+        actualDiscount
+      }
+      campaign {
+        termsAndConditions
+      }
+    }
+  }
+`;
+
+// Who a referral code belongs to — no eligibility/patient/appointment checks,
+// just ownership. Used to tag a brand-new patient's referral attribution the
+// moment they're created (Lead, on phone verify), before any appointment
+// exists for validateCoupon/applyCoupon to run against.
+export const COUPON_OWNER_LOOKUP = gql`
+  query CouponOwnerLookup($code: String!) {
+    couponCodeByCode(code: $code) {
+      status
+      ownerPatient
+      ownerExternalUser
+      ownerPatientDetails {
+        _id
+        profileData {
+          ... on Patient {
+            firstName
+            lastName
+          }
+        }
+      }
+      ownerExternalUserDetails {
+        _id
+        profileData {
+          ... on External {
+            firstName
+            lastName
+            externalType
+          }
+        }
+      }
+    }
+  }
+`;
+
+// Reserves the benefit against a booking. Requires a real appointmentId —
+// call only after createAppointment has succeeded.
+export const APPLY_COUPON = gql`
+  mutation ApplyCoupon($input: ApplyCouponInput!) {
+    applyCoupon(input: $input) {
+      ok
+      rejectReason
+      message
+      benefitSummary
+      usage {
+        _id
+        status
+        campaign
+        code
+        quote {
+          tokenPaise
+          originalPaise
+          discountPaise
+          netPaise
+        }
+      }
+    }
+  }
+`;
+
+export const REMOVE_COUPON = gql`
+  mutation RemoveCoupon($usageId: ObjectID!) {
+    removeCoupon(usageId: $usageId) {
+      _id
+      status
+    }
+  }
+`;
+
+export const GET_AVAILABLE_COUPONS = gql`
+  query GetAvailableCoupons($input: GetAvailableCouponsInput!) {
+    getAvailableCoupons(input: $input) {
+      _id
+      code
+      campaign {
+        _id
+        name
+        description
+        mechanism
+        benefit
+        communication {
+          preApplicationMessage
+          postApplicationMessage
+        }
+        termsAndConditions
+      }
+    }
+  }
+`;

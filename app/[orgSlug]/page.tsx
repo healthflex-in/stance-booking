@@ -7,7 +7,7 @@ import RazorpayScriptLoader from '@/components/loader/RazorpayScriptLoader';
 import { SimplifiedPatientOnboarding } from '@/components/onboarding/shared';
 import { getOrganizationBySlug, getDefaultCenterId } from '@/utils/booking-config';
 import { setBookingCookies, getBookingCookies } from '@/utils/booking-cookies';
-import { parseBookingParams, storeBookingParamsInSession, captureUTMParams, BookingParams } from '@/utils/booking-params';
+import { parseBookingParams, storeBookingParamsInSession, captureUTMParams, clearReferralParamsIfAbsent, BookingParams } from '@/utils/booking-params';
 import { bookingStorage } from '@/utils/booking-storage';
 
 /**
@@ -65,11 +65,13 @@ interface BookingData {
 }
 
 function BookPageContent() {
+  console.log('[OrgHomePage RENDER] Component rendering at:', typeof window !== 'undefined' ? window.location.href : 'SSR');
+
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
   const orgSlug = params.orgSlug as string;
-  
+
   const [mounted, setMounted] = useState(false);
   const [currentStep, setCurrentStep] = useState<BookingStep>('patient-onboarding');
   const [bookingData, setBookingData] = useState<Partial<BookingData>>({});
@@ -83,7 +85,10 @@ function BookPageContent() {
     initializedRef.current = true;
     
     setMounted(true);
-    
+
+    // Must run before captureTrackingParams, which copies tab storage back into localStorage.
+    clearReferralParamsIfAbsent(searchParams);
+
     // Capture UTM params immediately before anything cleans up the URL.
     // Must run unconditionally — even when there are no booking params in
     // the URL — so utm_source=facebook&utm_term=page landing URLs are tracked.
@@ -142,10 +147,12 @@ function BookPageContent() {
 
     // Parse URL params and store in session storage
     const parsedParams = parseBookingParams(searchParams);
+    console.log('[OrgHomePage] Parsed booking params from URL:', parsedParams);
 
     if (Object.keys(parsedParams).length > 0) {
       storeBookingParamsInSession(parsedParams);
       parsedParamsRef.current = parsedParams;
+      console.log('[OrgHomePage] ✓ Stored booking params, ref:', parsedParams.ref);
 
       // If patientId is present, skip onboarding and redirect to the appropriate flow page
       if (parsedParams.patientId) {
